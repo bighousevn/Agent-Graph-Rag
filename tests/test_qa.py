@@ -503,11 +503,11 @@ def test_answer_question_passes_think_and_current_date_only_to_step4():
             }, ensure_ascii=False)
         raise AssertionError(prompt[:80])
 
-    out = answer_question(g, "Đánh bạc?", fake, fake_embed, {"ngay_hien_tai": "tháng 11/2026"})
+    out = answer_question(g, "Đánh bạc?", fake, fake_embed, {"ngay_hien_tai": "tháng 11/2026", "answer_think": True})
     assert not out["tra_loi_loi"]
     step4_calls = [(m, t) for p, m, t in seen if "luật sư tư vấn" in p]
     other_calls = [t for p, _, t in seen if "luật sư tư vấn" not in p]
-    assert step4_calls == [(3072, True)]
+    assert step4_calls == [(8192, True)]
     assert all(t is None for t in other_calls)
 
 
@@ -551,3 +551,22 @@ def test_new_laws_thahs_and_tgtg_are_general_and_labeled():
     chk = check_citations([{"luat": "THAHS", "dieu": "92", "khoan": "1",
                             "trich_dan": "Người được hưởng án treo có thể vắng mặt tại nơi cư trú"}], shown)
     assert chk[0]["trong_tai_lieu"] and chk[0]["khop_vi_tri"] is True
+
+
+def test_general_title_fallback_fills_slots_when_llm_returns_empty():
+    from vn_legal_graph.qa.pipeline import DEFAULTS, retrieve_candidates
+
+    laws = LAWS + [
+        {"id": 335, "suffix": "", "bo_luat": "BLTTHS", "title": "Kháng cáo quá hạn",
+         "items": [{"text": "Điều 335. Kháng cáo quá hạn\n1. Việc kháng cáo quá hạn được chấp nhận...",
+                    "crime": [], "judge_dep": [], "related_laws": []}]},
+        {"id": 70, "suffix": "", "bo_luat": "BLHS", "title": "Đương nhiên được xóa án tích",
+         "items": [{"text": "Điều 70. Đương nhiên được xóa án tích\n2. ...",
+                    "crime": [], "judge_dep": [], "related_laws": []}]},
+    ]
+    g, _ = build_base_graph(laws, [], fake_embed)
+    q = "Tòa xử xong 3 tuần, tôi muốn làm đơn kháng cáo quá hạn và hỏi về xoá án tích"
+    out = retrieve_candidates(g, q, fake_embed(q), lambda p, max_tokens=None: "[]", fake_embed,
+                              {**DEFAULTS, "general_slots": 4})
+    assert "law:bltths:335" in out["tuyen"]["van_de_phap_ly"]
+    assert "law:70" in out["tuyen"]["van_de_phap_ly"]

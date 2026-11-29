@@ -289,7 +289,8 @@ Cách làm:
 Yêu cầu:
 - Mỗi vấn đề phải xuất phát từ một chi tiết có thật trong câu hỏi; không nêu vấn đề mà câu hỏi không nhắc tới.
 - Tối đa năm vấn đề, quan trọng nhất trước. Không nêu tên tội.
-- Đầu ra là một danh sách JSON, mỗi phần tử có "van_de" (tên vấn đề) và "trich" (đoạn chép nguyên văn từ câu hỏi). Không giải thích. Nếu không có vấn đề nào, xuất [].
+- Ưu tiên tìm ít nhất 1 đến 3 vấn đề liên quan nếu câu hỏi có nhắc đến thủ tục, thời hạn, quyền/nghĩa vụ, độ tuổi, giảm nhẹ, án treo, tạm giam, kháng cáo, bãi nại, án tích hay bồi thường.
+- Đầu ra là một danh sách JSON, mỗi phần tử có "van_de" (tên vấn đề) và "trich" (đoạn chép nguyên văn từ câu hỏi). Không giải thích. Chỉ xuất [] nếu thật sự không có quy định chung hay tố tụng nào liên quan.
 
 Câu hỏi:
 ```
@@ -347,9 +348,10 @@ Yêu cầu:
    (c) Phân tích: đối chiếu tình tiết trong câu hỏi với quy định để giải thích vì sao đi đến kết luận; nêu điều kiện nếu thiếu dữ kiện quyết định.
    Tuyệt đối không trả lời cụt lủn bằng một chữ hoặc một câu ngắn ("Có", "Không", "Bị phạt tù").
 8. Độ dài khoảng 80-200 từ; không chép lại nguyên văn cả điều luật. Viết 100% bằng tiếng Việt chuẩn, tuyệt đối không chen chữ Hán hay ngoại ngữ.
-9. Nếu tài liệu được cung cấp không có quy định trực tiếp trả lời câu hỏi, nói rõ là tài liệu hiện có chưa đủ căn cứ / không quy định cụ thể; không bịa điều luật và không tự suy diễn tuyệt đối ("phải có", "chỉ có...").
+9. Nếu tài liệu được cung cấp không có quy định trực tiếp trả lời câu hỏi, nói rõ là tài liệu hiện có chưa đủ căn cứ / không quy định cụ thể; không bịa điều luật và không tự suy diễn tuyệt đối ("phải có", "chỉ có..."). Không tự mở rộng nghĩa vụ thông báo của một thủ tục sang thủ tục khác nếu điều luật không ghi rõ (ví dụ luật chỉ ghi thông báo gia đình khi tạm giam thì không tự suy rằng mỗi lần gia hạn tạm giam cũng bắt buộc gửi giấy báo).
 10. Kiểm tra kỹ số liệu, phép tính và ranh giới pháp lý:
-   - Tính chính xác tuổi từ ngày/tháng/năm sinh so với thời điểm hiện tại, tổng giá trị tài sản thực tế bị chiếm đoạt (nhân/cộng đầy đủ nếu có nhiều người hoặc nhiều lần; không lấy tổng doanh số giao dịch nếu chỉ chiếm đoạt một phần).
+   - Tính chính xác tuổi từ ngày/tháng/năm sinh so với thời điểm hiện tại; nếu câu hỏi nêu số tháng mang thai thì lấy thời điểm hiện tại trừ số tháng mang thai để tính đúng tuổi tại thời điểm xảy ra hành vi (không tự suy là dưới 16 tuổi khi tính ra đã đủ 16 hoặc 18 tuổi). Nếu hành vi tự nguyện mà người thực hiện chưa đủ 18 tuổi thì nêu rõ không cấu thành Điều 145 BLHS.
+   - Tính chính xác tổng giá trị tài sản thực tế bị chiếm đoạt (nhân/cộng đầy đủ nếu có nhiều người hoặc nhiều lần; không lấy tổng doanh số giao dịch nếu chỉ chiếm đoạt một phần).
    - Đối chiếu đúng từng ngưỡng phần trăm tổn thương cơ thể, số tiền, khối lượng và điều kiện chủ thể ghi nguyên văn trong điều luật được cung cấp; không nhớ nhầm ngưỡng của điều luật khác.
    - Với tranh chấp hợp đồng, vay mượn, mua bán hàng hóa không đúng chất lượng: phân biệt rõ vi phạm nghĩa vụ dân sự với thủ đoạn gian dối ngay từ đầu hoặc bỏ trốn để chiếm đoạt.
    - Dùng đúng thuật ngữ tố tụng hình sự Việt Nam: không dùng "khởi kiện vụ án hình sự" hay "nộp đơn khởi kiện ra Tòa để truy cứu trách nhiệm hình sự" (dùng "tố giác tội phạm", "yêu cầu khởi tố" gửi Cơ quan điều tra hoặc Viện kiểm sát); không dùng "kháng cáo" đối với hành vi/quyết định của Cơ quan điều tra (dùng "khiếu nại"). Không khẳng định rút đơn sẽ đình chỉ vụ án nếu tội/khung không thuộc trường hợp khởi tố theo yêu cầu của bị hại (khoản 1 Điều 155 BLTTHS).
@@ -366,6 +368,7 @@ Cách chọn khoản, điểm (làm trước khi viết câu trả lời):
 "nguoi_hoi": "<bị hại | người bị nghi phạm tội | người liên quan | không rõ>",
 "cau_hoi_chinh": "<điều người hỏi muốn biết>",
 "tinh_tiet": ["<tình tiết trong câu hỏi>"],
+"kiem_tra_so_lieu": "<1-2 câu ngắn tự kiểm tra trước khi kết luận: tính tuổi theo thời điểm hiện tại, cộng/nhân giá trị thực tế bị chiếm đoạt, đối chiếu chính xác ngưỡng %/tiền/khối lượng và độ tuổi chủ thể ghi trong văn bản luật>",
 "cau_tra_loi": "<đoạn văn 80-200 từ: kết luận, căn cứ, phân tích>",
 "toi_danh": ["<tên tội đầy đủ>"],
 "dieu_luat": [{{"luat": "<BLHS, BLTTHS hoặc tên văn bản khác>", "dieu": "<số điều>", "khoan": "<số khoản>", "diem": "<chữ cái của điểm>", "trich_dan": "<đoạn chép nguyên văn của khoản/điểm đó>"}}]

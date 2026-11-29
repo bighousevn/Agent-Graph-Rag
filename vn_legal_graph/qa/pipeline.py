@@ -28,6 +28,7 @@ import datetime
 import inspect
 import json
 import re
+import unicodedata
 from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -99,12 +100,12 @@ DEFAULTS = {
     # 4000 cut 37 articles (11 BLHS, e.g. 232, 235, 249, 251); the longest
     # (NĐ 282 Điều 15) is 12,586 chars.
     "law_text_chars": 13000,
-    "answer_max_tokens": 1536,
-    # Enable reasoning ("think": True) ONLY for the final answer step so a
-    # small-active MoE (e.g. Qwen3.6-35B-A3B) checks age/amount arithmetic and
-    # statute thresholds before writing JSON, while keeping judge calls fast.
-    "answer_think": True,
-    "answer_think_max_tokens": 3072,
+    "answer_max_tokens": 2048,
+    # Opt-in Ollama thinking for Step 4. Left False by default because
+    # Qwen3.6-35B-A3B spends >3000 tokens in unbounded thinking; instead,
+    # QA_ANSWER_PROMPT uses a bounded Vietnamese "kiem_tra_so_lieu" JSON field.
+    "answer_think": False,
+    "answer_think_max_tokens": 8192,
     # Retry once if deterministic checks catch hallucinated articles, fake or
     # misplaced quotes, or leaked Chinese characters.
     "tu_sua_loi_trich_dan": True,
@@ -281,6 +282,60 @@ def is_general_law(d: Dict) -> bool:
         return True
     entry = str(d.get("entry", ""))
     return code == "BLHS" and entry.isdigit() and int(entry) <= 107
+
+
+_VI_TONE_FIX = str.maketrans("", "")
+_OLD_TONES = (
+    ("oá", "óa"), ("oà", "òa"), ("oả", "ỏa"), ("oã", "õa"), ("oạ", "ọa"),
+    ("oé", "óe"), ("oè", "òe"), ("oẻ", "ỏe"), ("oẽ", "õe"), ("oẹ", "ọe"),
+    ("uý", "úy"), ("uỳ", "ùy"), ("uỷ", "ủy"), ("uỹ", "ũy"), ("uỵ", "ụy"),
+)
+_GENERAL_STOP = {
+    "của", "và", "các", "có", "không", "là", "về", "trong", "cho", "người", "bị",
+    "được", "tại", "theo", "với", "đến", "khi", "một", "những", "này", "đó", "hoặc",
+    "từ", "vào", "ra", "lên", "để", "phải", "nếu", "thì", "hay", "như", "việc",
+    "hành", "vi", "quy", "định", "luật", "bộ", "hình", "sự", "tố", "tụng",
+}
+
+
+def _norm_vi_title(text: str) -> str:
+    s = unicodedata.normalize("NFC", (text or "").lower())
+    for old, new in _OLD_TONES:
+        s = s.replace(old, new)
+    return s
+
+
+def _title_tokens(text: str) -> List[str]:
+    return [w for w in re.findall(r"[a-zà-ỹ0-9]+", _norm_vi_title(text)) if len(w) > 1 and w not in _GENERAL_STOP]
+
+
+def search_general_titles(g: HierarGraph, query: str, query_vec, embed: Embed, top_k: int) -> List[str]:
+    """Deterministic fallback for general/procedural/execution articles
+    (BLHS Điều 1-107, BLTTHS, THAHS, TGTG): combines embedding similarity with
+    lexical overlap on short article titles so exact procedural terms like
+    'kháng cáo quá hạn' (Điều 335) or 'xóa án tích' (Điều 70) are found even
+    when the LLM outputs [] for LEGAL_ISSUES_PROMPT."""
+    index = general_title_index(g, embed)
+    if not index or top_k <= 0:
+        return []
+    q = _unit(query_vec)
+    ql = _norm_vi_title(query)
+    q_toks = _title_tokens(query)
+    q_set = set(q_toks)
+    q_bi = {f"{q_toks[i]} {q_toks[i + 1]}" for i in range(len(q_toks) - 1)}
+    scored = []
+    for n, tv in index:
+        emb_s = float(tv @ q)
+        tl = _norm_vi_title(g.node(n).get("title", ""))
+        tw = _title_tokens(tl)
+        t_set = set(tw)
+        t_bi = {f"{tw[i]} {tw[i + 1]}" for i in range(len(tw) - 1)}
+        cov = len(t_set & q_set) / (len(t_set) + 2.0) if t_set else 0.0
+        bi = len(t_bi & q_bi) / (len(t_bi) + 1.0) if t_bi else 0.0
+        exact = 0.25 if (len(tl) >= 6 and tl in ql) else 0.0
+        scored.append((emb_s + 0.45 * cov + 0.45 * bi + exact, n))
+    scored.sort(key=lambda x: -x[0])
+    return [n for _, n in scored[:top_k]]
 
 
 def general_title_index(g: HierarGraph, embed: Embed) -> List[Tuple[str, np.ndarray]]:
@@ -474,6 +529,13 @@ def retrieve_candidates(
         routes["van_de_phap_ly"], issue_hits = llm_issue_laws(
             g, question, generate, embed, cfg["laws_per_issue"], cfg["max_issues"], rewrite, question_vec
         )
+        if len(routes["van_de_phap_ly"]) < cfg["general_slots"]:
+            fallback_gen = search_general_titles(
+                g, f"{question} {rewrite}".strip(), question_vec, embed, cfg["general_slots"]
+            )
+            for n in fallback_gen:
+                if n not in routes["van_de_phap_ly"]:
+                    routes["van_de_phap_ly"].append(n)
 
     order = ["llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
     candidates: List[str] = []
