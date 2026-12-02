@@ -50,6 +50,10 @@ from ..prompts.vi import (
     RETRIEVE_LAW_PROMPT,
 )
 from ..retrieval.search import cluster_cases, direct_cases
+from ..reasoning.planner import run_adaptive_hop2
+from ..reasoning.syllogism import build_irac_prompt
+from ..reasoning.symbolic import build_symbolic_brief
+from ..reasoning.verifier import deterministic_legal_issues, run_factored_cove
 from .citations import answer_issues, check_citations, mentioned_not_cited
 
 Generate = Callable[..., str]
@@ -126,6 +130,44 @@ DEFAULTS = {
     # polluting the answer) and cap remaining rejected articles.
     "loc_mem": True,
     "max_rejected_in_answer": 3,
+    # ---- Legal Reasoning Layer ablation flags (all False = v2 baseline) ----
+    # Module 1: HippoRAG-style PPR over REFERS_TO + LEGAL_DEP Law->Law edges.
+    "use_ppr_links": False,
+    # Module 2: PoG/Self-RAG Coverage Critic + bounded 2nd-hop Graph Tools.
+    "use_adaptive_hop2": False,
+    "hop2_llm_critic": True,
+    "hop2_max_added": 4,
+    # Module 3A: Deterministic symbolic pre-calculator & statutory invariants.
+    "use_symbolic": False,
+    # Module 3B: Structured IRAC + 4-element + Counter-Hypothesis prompt.
+    "use_irac_syllogism": False,
+    # Module 4A: Tier-1 deterministic Vietnamese legal rule guard ($0).
+    "use_legal_verifier": False,
+    # Module 4B: Tier-2 conditional Factored CoVe Critic (ACL 2024).
+    "use_cove_verifier": False,
+}
+
+# Ready-to-run ablation presets for thesis evaluation & CLI (--reasoning-mode).
+REASONING_PRESETS: Dict[str, Dict] = {
+    "v2": {},
+    "m1_m2": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+    },
+    "m1_m2_m3": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+        "use_symbolic": True,
+        "use_irac_syllogism": True,
+    },
+    "full": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+        "use_symbolic": True,
+        "use_irac_syllogism": True,
+        "use_legal_verifier": True,
+        "use_cove_verifier": True,
+    },
 }
 
 
@@ -725,6 +767,15 @@ def select_articles_for_answer(
     return (useful + zero_match)[: max(5, cap)], fallback
 
 
+def _parse_ref_year_month(cfg: Dict) -> Tuple[int, int]:
+    val = str(cfg.get("ngay_hien_tai") or "").strip()
+    m = re.search(r"(\d{1,2})\s*[/\-]\s*((?:19|20)\d{2})", val)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    today = datetime.date.today()
+    return today.year, today.month
+
+
 def answer_question(
     g: HierarGraph, question: str, generate: Generate, embed: Embed, cfg: Optional[Dict] = None,
     progress: Optional[Callable[[str, Dict], None]] = None,
@@ -756,12 +807,66 @@ def answer_question(
     if cfg["xep_theo_do_chac"]:
         used = order_by_confidence(used, judgments, retrieval["tuyen"])
 
-    prompt = f"{date_note}\n\n" + QA_ANSWER_PROMPT.format(
-        question=question, laws=render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
-    )
+    # ---- Module 1 & 2: PPR + PoG/Self-RAG Adaptive 2nd-Hop Graph Explorer ----
+    hop2_trace = None
+    if cfg.get("use_adaptive_hop2") or cfg.get("use_ppr_links"):
+        q_vec_for_hop2 = embed(rewrite or question)
+        hop2_trace = run_adaptive_hop2(
+            g,
+            question,
+            current_laws=used,
+            all_candidates=retrieval["ung_vien"],
+            generate=generate if (cfg.get("use_adaptive_hop2") and cfg.get("hop2_llm_critic", True)) else None,
+            embed=embed,
+            query_vec=q_vec_for_hop2,
+            use_ppr=bool(cfg.get("use_ppr_links")),
+            use_llm_critic=bool(cfg.get("use_adaptive_hop2") and cfg.get("hop2_llm_critic", True)),
+            max_added=int(cfg.get("hop2_max_added", 4)),
+            law_label_fn=law_label,
+        )
+        for nid in hop2_trace["added"]:
+            if nid not in judgments:
+                judgments[nid] = judge_candidate(g, nid, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"])
+            if nid not in used:
+                used.append(nid)
+        hop2_trace = {
+            **hop2_trace,
+            "added": [law_label(g, n) for n in hop2_trace["added"]],
+        }
+
     shown = {law_label(g, n): g.node(n)["description"][: cfg["law_text_chars"]] for n in used}
+    laws_rendered = render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
+
+    # ---- Module 3A: Deterministic Symbolic Pre-Calculator ----
+    symbolic_brief = None
+    if cfg.get("use_symbolic"):
+        ry, rm = _parse_ref_year_month(cfg)
+        symbolic_brief = build_symbolic_brief(question, shown, ref_year=ry, ref_month=rm)
+
+    # ---- Module 3B: Structured IRAC Syllogism Prompt (or baseline QA_ANSWER_PROMPT) ----
+    if cfg.get("use_irac_syllogism"):
+        prompt = build_irac_prompt(
+            question,
+            laws_rendered,
+            date_note=date_note,
+            symbolic_text=(symbolic_brief or {}).get("text", ""),
+        )
+    else:
+        sym_prefix = f"{symbolic_brief['text']}\n\n" if (symbolic_brief and symbolic_brief.get("text")) else ""
+        prompt = f"{date_note}\n\n{sym_prefix}" + QA_ANSWER_PROMPT.format(
+            question=question, laws=laws_rendered
+        )
+
     use_think = bool(cfg.get("answer_think", False))
     ans_tokens = cfg["answer_think_max_tokens"] if use_think else cfg["answer_max_tokens"]
+    if cfg.get("use_irac_syllogism") and not use_think:
+        ans_tokens = max(ans_tokens, 2304)
+
+    # ---- Module 4A: Tier-1 Deterministic Legal Guard ----
+    extra_issues_fn = None
+    if cfg.get("use_legal_verifier"):
+        extra_issues_fn = lambda ans: deterministic_legal_issues(question, ans, shown, symbolic_brief)
+
     report("tra_loi", {"so_dieu": len(used)})
     raw, answer, retried = answer_with_retry(
         prompt,
@@ -771,8 +876,33 @@ def answer_question(
         think=True if use_think else None,
         shown_laws=shown,
         verify_citations=bool(cfg.get("tu_sua_loi_trich_dan", False)),
+        extra_issues_fn=extra_issues_fn,
     )
-    return {
+
+    # ---- Module 4B: Tier-2 Conditional Factored CoVe Critic (ACL 2024) ----
+    cove_trace = None
+    if cfg.get("use_cove_verifier") and answer is not None:
+        t1_after = deterministic_legal_issues(question, answer, shown, symbolic_brief) if cfg.get("use_legal_verifier") else []
+        cove_trace = run_factored_cove(
+            question, answer, shown, generate, symbolic_brief=symbolic_brief, tier1_issues=t1_after
+        )
+        cove_issues = list(t1_after) + [x for x in cove_trace.get("extra_issues", []) if x not in t1_after]
+        if cove_issues:
+            bullet_list = "\n".join(f"- {it}" for it in cove_issues)
+            fix_prompt = prompt + QA_ANSWER_FIX_NOTE.format(issues=bullet_list)
+            raw_rev = _call_generate(generate, fix_prompt, max_tokens=ans_tokens, think=True if use_think else None)
+            ans_rev = parse_answer(raw_rev)
+            if ans_rev is not None:
+                t1_rev = deterministic_legal_issues(question, ans_rev, shown, symbolic_brief)
+                if len(t1_rev) <= len(t1_after):
+                    raw, answer, retried = raw_rev, ans_rev, True
+                    cove_trace["revised"] = True
+                else:
+                    cove_trace["revised"] = False
+            else:
+                cove_trace["revised"] = False
+
+    out = {
         "dien_dat_lai": rewrite,
         "dac_trung": description,
         "truy_xuat": {**retrieval, "ung_vien": [law_label(g, n) for n in retrieval["ung_vien"]],
@@ -787,6 +917,13 @@ def answer_question(
         "kiem_tra_trich_dan": check_citations((answer or {}).get("dieu_luat", []), shown),
         "nhac_ma_khong_trich": mentioned_not_cited(answer or {}),
     }
+    if hop2_trace is not None:
+        out["hop2"] = hop2_trace
+    if symbolic_brief is not None:
+        out["kiem_chung_so_lieu"] = symbolic_brief["facts"]
+    if cove_trace is not None:
+        out["cove_verifier"] = cove_trace
+    return out
 
 
 def order_by_confidence(laws: List[str], judgments: Dict[str, Dict], routes: Dict[str, List[str]]) -> List[str]:
@@ -806,15 +943,23 @@ def answer_with_retry(
     think: Optional[bool] = None,
     shown_laws: Optional[Dict[str, str]] = None,
     verify_citations: bool = False,
+    extra_issues_fn: Optional[Callable[[Optional[Dict]], List[str]]] = None,
 ):
     """(raw, parsed answer, retried). Retries once if the answer is too short,
-    unparseable, or (when verify_citations=True) has hallucinated articles,
-    fake/misplaced citation quotes, or leaked Chinese characters."""
+    unparseable, or (when verify_citations=True / extra_issues_fn is set) has
+    citation or deterministic legal consistency issues."""
+    def _collect_issues(ans: Optional[Dict]) -> List[str]:
+        if extra_issues_fn is not None:
+            return extra_issues_fn(ans)
+        if verify_citations and shown_laws is not None:
+            return answer_issues(ans, shown_laws)
+        return []
+
     raw = _call_generate(generate, prompt, max_tokens=max_tokens, think=think)
     answer = parse_answer(raw)
     n = len((answer or {}).get("cau_tra_loi", "").split())
     too_short = bool(min_words and n < min_words)
-    issues = answer_issues(answer, shown_laws) if (verify_citations and shown_laws is not None) else []
+    issues = _collect_issues(answer)
     if not too_short and not issues and answer is not None:
         return raw, answer, False
 
@@ -833,7 +978,7 @@ def answer_with_retry(
         return raw, answer, True
     if answer is None:
         return raw2, answer2, True
-    issues2 = answer_issues(answer2, shown_laws) if (verify_citations and shown_laws is not None) else []
+    issues2 = _collect_issues(answer2)
     n2 = len(answer2.get("cau_tra_loi", "").split())
     if len(issues2) < len(issues) or (len(issues2) == len(issues) and n2 > n):
         return raw2, answer2, True

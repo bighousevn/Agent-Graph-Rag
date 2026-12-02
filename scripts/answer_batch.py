@@ -58,6 +58,10 @@ def main() -> None:
     parser.add_argument("--shard", default="", help="K/N: every N-th question from the K-th (one per GPU).")
     parser.add_argument("--merge", nargs="+", default=[], help="Join shard result files into --merge-out (+ .xlsx).")
     parser.add_argument("--merge-out", default="")
+    parser.add_argument("--reasoning-mode", default="v2", choices=["v2", "m1_m2", "m1_m2_m3", "full"],
+                        help="Legal reasoning ablation preset (default: v2 baseline).")
+    parser.add_argument("--no-hop2-critic", action="store_true", help="Disable LLM Coverage Critic in hop-2 (keep deterministic + PPR).")
+    parser.add_argument("--no-cove", action="store_true", help="Disable Tier-2 Factored CoVe Critic (keep Tier-1 guard).")
     parser.add_argument("--dotenv-path", default=".env")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -83,14 +87,23 @@ def main() -> None:
         rows = rows[: args.limit]
     if args.shard:
         rows = take_shard(rows, args.shard)
-    print(f"{len(rows)} câu từ {args.input}{' (phần ' + args.shard + ')' if args.shard else ''}")
-    if args.dry_run:
-        from vn_legal_graph.qa.pipeline import DEFAULTS
+    print(f"{len(rows)} câu từ {args.input}{' (phần ' + args.shard + ')' if args.shard else ''} | reasoning={args.reasoning_mode}")
+    from vn_legal_graph.qa.pipeline import DEFAULTS, REASONING_PRESETS
 
-        per_q = 1 + 1 + 1 + 2 * (DEFAULTS["max_candidates"] + DEFAULTS["general_slots"]) + 2
-        print(f"Tối đa {per_q} lời gọi LLM mỗi câu (diễn đạt lại, đoán tội, vấn đề pháp lý, thẩm định ≤"
-              f"{DEFAULTS['max_candidates']}+{DEFAULTS['general_slots']} điều × 2, trả lời + hỏi lại nếu ngắn) "
-              f"= tối đa {len(rows) * per_q} lời gọi; không chấm điểm")
+    qa_cfg = dict(REASONING_PRESETS[args.reasoning_mode])
+    if args.no_hop2_critic:
+        qa_cfg["hop2_llm_critic"] = False
+    if args.no_cove:
+        qa_cfg["use_cove_verifier"] = False
+
+    if args.dry_run:
+        merged_cfg = {**DEFAULTS, **qa_cfg}
+        extra_calls = (1 if merged_cfg["use_adaptive_hop2"] and merged_cfg["hop2_llm_critic"] else 0) + (
+            4 if merged_cfg["use_cove_verifier"] else 0
+        )
+        per_q = 1 + 1 + 1 + 2 * (merged_cfg["max_candidates"] + merged_cfg["general_slots"]) + 2 + extra_calls
+        print(f"Tối đa {per_q} lời gọi LLM mỗi câu (chế độ {args.reasoning_mode}; cờ bật: "
+              f"{[k for k, v in qa_cfg.items() if v]}) = tối đa {len(rows) * per_q} lời gọi; không chấm điểm")
         for r in rows[:5]:
             print(f"  {r[args.id_col]}: {question_of(r, args.text_col, args.title_col)[:100]}")
         return
@@ -111,12 +124,16 @@ def main() -> None:
     results = []
     for i, r in enumerate(rows, 1):
         question = question_of(r, args.text_col, args.title_col)
-        trace = answer_question(g, question, client.generate, embed)
+        trace = answer_question(g, question, client.generate, embed, cfg=qa_cfg)
         results.append({"id": str(r[args.id_col]), "cau_hoi": question, **trace})
         write_json(out, results)  # after every question
         answer = trace["tra_loi"]
+        hop2_n = len((trace.get("hop2") or {}).get("added") or [])
+        cove_tag = " | CoVe-rev" if (trace.get("cove_verifier") or {}).get("revised") else ""
         print(f"[{i}/{len(rows)}] {r[args.id_col]} -> {[c.get('dieu') for c in answer.get('dieu_luat', []) if isinstance(c, dict)]}"
-              f" | {len(answer.get('cau_tra_loi', '').split())} từ{' | LỖI ĐỊNH DẠNG' if trace['tra_loi_loi'] else ''}", flush=True)
+              f" | {len(answer.get('cau_tra_loi', '').split())} từ"
+              f"{f' | +hop2:{hop2_n}' if hop2_n else ''}{cove_tag}"
+              f"{' | LỖI ĐỊNH DẠNG' if trace['tra_loi_loi'] else ''}", flush=True)
     print(f"Đã ghi {out}")
 
 
