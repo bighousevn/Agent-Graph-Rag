@@ -31,7 +31,7 @@ import modal
 MODEL = "qwen3.6:35b-a3b"
 OLLAMA_VERSION = "0.40.16"  # latest release on 2026-11-21 (0.40.5 predates Qwen3.6)
 PORT = 11434
-GPU = "L40S"  # 48 GB: the 24 GB model plus two 24k contexts
+GPU = "A100-80GB"  # 80 GB (fallback when L40S capacity is queued; faster HBM2e bandwidth)
 PARALLEL = 2  # requests one GPU answers at once (one per --shard)
 SCALEDOWN_SECONDS = 300
 MAX_CONTAINERS = 1  # cost cap: one GPU at a time; it serves PARALLEL requests

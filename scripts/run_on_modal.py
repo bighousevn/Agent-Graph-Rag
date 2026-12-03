@@ -82,6 +82,12 @@ def shard_names(n: int) -> list:
 def batch_command(args, shard: str = "") -> list:
     cmd = [sys.executable, "scripts/answer_batch.py", "--input", args.input, "--id-col", args.id_col,
            "--text-col", args.text_col, "--tag", args.tag]
+    if getattr(args, "reasoning_mode", "v2") != "v2":
+        cmd += ["--reasoning-mode", args.reasoning_mode]
+    if getattr(args, "no_hop2_critic", False):
+        cmd += ["--no-hop2-critic"]
+    if getattr(args, "no_cove", False):
+        cmd += ["--no-cove"]
     if args.ids:
         cmd += ["--ids", args.ids]
     if args.limit:
@@ -170,6 +176,9 @@ def main() -> None:
     p.add_argument("--env-file", default=".modal_proxy.env")
     p.add_argument("--skip-pull", action="store_true", help="The model is already in the Modal Volume.")
     p.add_argument("--keep-running", action="store_true", help="Do not stop the Modal app at the end.")
+    p.add_argument("--reasoning-mode", default="v2", choices=["v2", "m1_m2", "m1_m2_m3", "full"])
+    p.add_argument("--no-hop2-critic", action="store_true")
+    p.add_argument("--no-cove", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     os.chdir(ROOT)

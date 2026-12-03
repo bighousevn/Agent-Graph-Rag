@@ -24,8 +24,11 @@ Not done: splitting by defendant (a Q&A situation has no defendant list).
 from __future__ import annotations
 
 import ast
+import datetime
+import inspect
 import json
 import re
+import unicodedata
 from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -38,6 +41,7 @@ from ..prompts.vi import (
     QA_JUDGE_ELEMENTS_PROMPT,
     LEGAL_ISSUES_PROMPT,
     QA_REWRITE_PROMPT,
+    QA_ANSWER_FIX_NOTE,
     QA_ANSWER_NO_DOCS_PROMPT,
     QA_ANSWER_PROMPT,
     QA_ANSWER_TOO_SHORT_NOTE,
@@ -46,7 +50,11 @@ from ..prompts.vi import (
     RETRIEVE_LAW_PROMPT,
 )
 from ..retrieval.search import cluster_cases, direct_cases
-from .citations import check_citations, mentioned_not_cited
+from ..reasoning.planner import run_adaptive_hop2
+from ..reasoning.syllogism import build_irac_prompt
+from ..reasoning.symbolic import build_symbolic_brief
+from ..reasoning.verifier import deterministic_legal_issues, run_factored_cove
+from .citations import answer_issues, check_citations, mentioned_not_cited
 
 Generate = Callable[..., str]
 Embed = Callable[[str], object]
@@ -56,12 +64,14 @@ DEFAULTS = {
     "n_clusters": 2,
     "top_k_laws_text": 5,
     "top_k_guidance": 3,
-    "max_candidates": 8,
+    # 10 (up from 8): llm_doan_toi (<=6) + huong_dan (<=3) no longer crowd out
+    # van_ban_luat (full-text search); junk articles are pruned by loc_mem.
+    "max_candidates": 10,
     # Route "van_de_phap_ly": the LLM names general legal issues, matched to
-    # titles of BLHS general-part (Điều 1-107) and BLTTHS articles; up to
+    # titles of BLHS general-part (Điều 1-107), BLTTHS, THAHS, and TGTG; up to
     # general_slots of them are added after the max_candidates others, so
     # they are not crowded out by crime articles.
-    "general_slots": 4,
+    "general_slots": 6,
     "laws_per_issue": 2,
     "max_issues": 5,
     # Crime route: each crime the LLM names goes to its nearest Crime nodes
@@ -94,7 +104,18 @@ DEFAULTS = {
     # 4000 cut 37 articles (11 BLHS, e.g. 232, 235, 249, 251); the longest
     # (NĐ 282 Điều 15) is 12,586 chars.
     "law_text_chars": 13000,
-    "answer_max_tokens": 1536,
+    "answer_max_tokens": 2048,
+    # Opt-in Ollama thinking for Step 4. Left False by default because
+    # Qwen3.6-35B-A3B spends >3000 tokens in unbounded thinking; instead,
+    # QA_ANSWER_PROMPT uses a bounded Vietnamese "kiem_tra_so_lieu" JSON field.
+    "answer_think": False,
+    "answer_think_max_tokens": 8192,
+    # Retry once if deterministic checks catch hallucinated articles, fake or
+    # misplaced quotes, or leaked Chinese characters.
+    "tu_sua_loi_trich_dan": True,
+    # Reference month/year shown to the model for birth-date age calculation
+    # ("" -> current month/year, e.g. "tháng 11/2026").
+    "ngay_hien_tai": "",
     "guidance_chars": 4000,
     # Original two-stage case retrieval: LLM reranks the top-5 clusters (keep
     # n_clusters), then the merged direct + cluster cases (keep 3).
@@ -102,14 +123,91 @@ DEFAULTS = {
     "rerank_clusters_from": 5,
     "rerank_cases_keep": 3,
     # True = the original: answer only from articles judge_law accepted.
-    # False (default for Q&A) = every candidate, with the judge verdict shown
-    # as a hint; run 1 lost the right article for hypothetical questions.
+    # False (default for Q&A) = keep accepted + soft-filtered rejected ones.
     "loc_theo_judge": False,
+    # Soft filter: when accepted is non-empty, drop rejected judge_law articles
+    # with 0 matched elements (stops unrelated crimes like "mua bán người" from
+    # polluting the answer) and cap remaining rejected articles.
+    "loc_mem": True,
+    "max_rejected_in_answer": 3,
+    # ---- Legal Reasoning Layer ablation flags (all False = v2 baseline) ----
+    # Module 1: HippoRAG-style PPR over REFERS_TO + LEGAL_DEP Law->Law edges.
+    "use_ppr_links": False,
+    # Module 2: PoG/Self-RAG Coverage Critic + bounded 2nd-hop Graph Tools.
+    "use_adaptive_hop2": False,
+    "hop2_llm_critic": True,
+    "hop2_max_added": 4,
+    # Module 3A: Deterministic symbolic pre-calculator & statutory invariants.
+    "use_symbolic": False,
+    # Module 3B: Structured IRAC + 4-element + Counter-Hypothesis prompt.
+    "use_irac_syllogism": False,
+    # Module 4A: Tier-1 deterministic Vietnamese legal rule guard ($0).
+    "use_legal_verifier": False,
+    # Module 4B: Tier-2 conditional Factored CoVe Critic (ACL 2024).
+    "use_cove_verifier": False,
+}
+
+# Ready-to-run ablation presets for thesis evaluation & CLI (--reasoning-mode).
+REASONING_PRESETS: Dict[str, Dict] = {
+    "v2": {},
+    "m1_m2": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+    },
+    "m1_m2_m3": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+        "use_symbolic": True,
+        "use_irac_syllogism": True,
+    },
+    "full": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+        "use_symbolic": True,
+        "use_irac_syllogism": True,
+        "use_legal_verifier": True,
+        "use_cove_verifier": True,
+    },
 }
 
 
 # Display names for codes that are not obvious to the LLM.
-LAW_NAMES = {"XLVPHC": "Luật Xử lý vi phạm hành chính", "ND282": "Nghị định 282/2025/NĐ-CP"}
+LAW_NAMES = {
+    "XLVPHC": "Luật Xử lý vi phạm hành chính",
+    "ND282": "Nghị định 282/2025/NĐ-CP",
+    "THAHS": "Luật Thi hành án hình sự",
+    "TGTG": "Luật Thi hành tạm giữ, tạm giam",
+}
+
+
+def _call_generate(
+    generate: Generate, prompt: str, max_tokens: Optional[int] = None, think: Optional[bool] = None
+) -> str:
+    """Invoke generate(), forwarding `think` only when the callable accepts it
+    (so lightweight test fakes with signature `(prompt, max_tokens=None)` keep
+    working unchanged)."""
+    kwargs: Dict[str, object] = {}
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
+    if think is not None:
+        try:
+            params = inspect.signature(generate).parameters
+            accepts_think = "think" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts_think = False
+        if accepts_think:
+            kwargs["think"] = think
+    return generate(prompt, **kwargs)
+
+
+def _current_date_note(cfg: Dict) -> str:
+    label = str(cfg.get("ngay_hien_tai") or "").strip()
+    if not label:
+        today = datetime.date.today()
+        label = f"tháng {today.month}/{today.year}"
+    return f"Thời điểm hiện tại: {label} (dùng mốc này để tính tuổi từ ngày/tháng/năm sinh nếu câu hỏi có nêu)."
 
 
 def law_label(g: HierarGraph, law_node: str) -> str:
@@ -220,11 +318,66 @@ def _apply_rank(items: List, rank: List[int], keep: int) -> List:
 
 
 def is_general_law(d: Dict) -> bool:
-    """BLHS general part (Điều 1-107) or any BLTTHS article."""
-    if d.get("bo_luat") == "BLTTHS":
+    """BLHS general part (Điều 1-107), BLTTHS, THAHS, or TGTG articles."""
+    code = d.get("bo_luat", "BLHS")
+    if code in ("BLTTHS", "THAHS", "TGTG"):
         return True
     entry = str(d.get("entry", ""))
-    return d.get("bo_luat", "BLHS") == "BLHS" and entry.isdigit() and int(entry) <= 107
+    return code == "BLHS" and entry.isdigit() and int(entry) <= 107
+
+
+_VI_TONE_FIX = str.maketrans("", "")
+_OLD_TONES = (
+    ("oá", "óa"), ("oà", "òa"), ("oả", "ỏa"), ("oã", "õa"), ("oạ", "ọa"),
+    ("oé", "óe"), ("oè", "òe"), ("oẻ", "ỏe"), ("oẽ", "õe"), ("oẹ", "ọe"),
+    ("uý", "úy"), ("uỳ", "ùy"), ("uỷ", "ủy"), ("uỹ", "ũy"), ("uỵ", "ụy"),
+)
+_GENERAL_STOP = {
+    "của", "và", "các", "có", "không", "là", "về", "trong", "cho", "người", "bị",
+    "được", "tại", "theo", "với", "đến", "khi", "một", "những", "này", "đó", "hoặc",
+    "từ", "vào", "ra", "lên", "để", "phải", "nếu", "thì", "hay", "như", "việc",
+    "hành", "vi", "quy", "định", "luật", "bộ", "hình", "sự", "tố", "tụng",
+}
+
+
+def _norm_vi_title(text: str) -> str:
+    s = unicodedata.normalize("NFC", (text or "").lower())
+    for old, new in _OLD_TONES:
+        s = s.replace(old, new)
+    return s
+
+
+def _title_tokens(text: str) -> List[str]:
+    return [w for w in re.findall(r"[a-zà-ỹ0-9]+", _norm_vi_title(text)) if len(w) > 1 and w not in _GENERAL_STOP]
+
+
+def search_general_titles(g: HierarGraph, query: str, query_vec, embed: Embed, top_k: int) -> List[str]:
+    """Deterministic fallback for general/procedural/execution articles
+    (BLHS Điều 1-107, BLTTHS, THAHS, TGTG): combines embedding similarity with
+    lexical overlap on short article titles so exact procedural terms like
+    'kháng cáo quá hạn' (Điều 335) or 'xóa án tích' (Điều 70) are found even
+    when the LLM outputs [] for LEGAL_ISSUES_PROMPT."""
+    index = general_title_index(g, embed)
+    if not index or top_k <= 0:
+        return []
+    q = _unit(query_vec)
+    ql = _norm_vi_title(query)
+    q_toks = _title_tokens(query)
+    q_set = set(q_toks)
+    q_bi = {f"{q_toks[i]} {q_toks[i + 1]}" for i in range(len(q_toks) - 1)}
+    scored = []
+    for n, tv in index:
+        emb_s = float(tv @ q)
+        tl = _norm_vi_title(g.node(n).get("title", ""))
+        tw = _title_tokens(tl)
+        t_set = set(tw)
+        t_bi = {f"{tw[i]} {tw[i + 1]}" for i in range(len(tw) - 1)}
+        cov = len(t_set & q_set) / (len(t_set) + 2.0) if t_set else 0.0
+        bi = len(t_bi & q_bi) / (len(t_bi) + 1.0) if t_bi else 0.0
+        exact = 0.25 if (len(tl) >= 6 and tl in ql) else 0.0
+        scored.append((emb_s + 0.45 * cov + 0.45 * bi + exact, n))
+    scored.sort(key=lambda x: -x[0])
+    return [n for _, n in scored[:top_k]]
 
 
 def general_title_index(g: HierarGraph, embed: Embed) -> List[Tuple[str, np.ndarray]]:
@@ -306,9 +459,12 @@ def grounded_issues(issues: List[Dict[str, str]], source: str, template: str, mi
     return kept, dropped
 
 
-def rewrite_question(question: str, generate: Generate) -> str:
+def rewrite_question(question: str, generate: Generate, date_note: str = "") -> str:
     """The question in legal language (QA_REWRITE_PROMPT), or "" if empty."""
-    text = generate(QA_REWRITE_PROMPT.format(question=question), max_tokens=256).strip()
+    prompt = QA_REWRITE_PROMPT.format(question=question)
+    if date_note:
+        prompt = f"{date_note}\n\n{prompt}"
+    text = generate(prompt, max_tokens=256).strip()
     return text.strip("`").strip()
 
 
@@ -317,17 +473,17 @@ def llm_issue_laws(
     rewrite: str = "", rank_vec=None,
 ) -> Tuple[List[str], List[Dict]]:
     """The LLM names <=max_issues general legal issues; each goes to the general
-    articles whose titles are closest. With rank_vec, the articles found are
-    ordered by how close their titles are to it (the restated question), so
-    an issue the LLM named out of habit does not take the reserved slots
-    first (Kaggle run 4: "độ tuổi chịu trách nhiệm hình sự" in 146/187
-    questions pushed out 16 right articles)."""
+    articles whose titles are closest. With rank_vec, candidates are ranked by
+    combining issue-to-title similarity and question-to-title similarity so
+    exact title matches for a legal issue are not drowned out by a long
+    rewrite while unrelated habit issues still sink."""
     prompt = LEGAL_ISSUES_PROMPT.format(question=question, rewrite=rewrite or question)
     issues, dropped = grounded_issues(
         parse_issues(generate(prompt, max_tokens=1024)), f"{question} {rewrite}", LEGAL_ISSUES_PROMPT
     )
     index = general_title_index(g, embed)
     laws: List[str] = []
+    best_issue_sim: Dict[str, float] = {}
     hits = []
     for issue in issues[:max_issues]:
         if not index or not issue.strip():
@@ -336,13 +492,16 @@ def llm_issue_laws(
         ranked = sorted(index, key=lambda x: -float(x[1] @ q))[:per_issue]
         hits.append({"van_de": issue, "dieu": [law_label(g, n) for n, _ in ranked],
                      "cosine": [round(float(v @ q), 3) for _, v in ranked]})
-        for n, _ in ranked:
+        for n, v in ranked:
+            sim = float(v @ q)
+            if n not in best_issue_sim or sim > best_issue_sim[n]:
+                best_issue_sim[n] = sim
             if n not in laws:
                 laws.append(n)
     if rank_vec is not None and laws:
         title_vec = dict(index)
         r = _unit(rank_vec)
-        laws.sort(key=lambda n: -float(title_vec[n] @ r))
+        laws.sort(key=lambda n: -(0.5 * best_issue_sim.get(n, 0.0) + 0.5 * float(title_vec[n] @ r)))
     hits += [{"van_de": d["van_de"], "bo": d["ly_do"], "trich": d["trich"]} for d in dropped]
     return laws, hits
 
@@ -412,6 +571,13 @@ def retrieve_candidates(
         routes["van_de_phap_ly"], issue_hits = llm_issue_laws(
             g, question, generate, embed, cfg["laws_per_issue"], cfg["max_issues"], rewrite, question_vec
         )
+        if len(routes["van_de_phap_ly"]) < cfg["general_slots"]:
+            fallback_gen = search_general_titles(
+                g, f"{question} {rewrite}".strip(), question_vec, embed, cfg["general_slots"]
+            )
+            for n in fallback_gen:
+                if n not in routes["van_de_phap_ly"]:
+                    routes["van_de_phap_ly"].append(n)
 
     order = ["llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
     candidates: List[str] = []
@@ -571,6 +737,45 @@ def collapse_point_lists(citations: List) -> Tuple[List, List[str]]:
     return out, notes
 
 
+def select_articles_for_answer(
+    candidates: List[str], judgments: Dict[str, Dict], cfg: Dict
+) -> Tuple[List[str], bool]:
+    """Choose which judged candidates are shown to QA_ANSWER_PROMPT.
+
+    - loc_theo_judge=True: original hard filter (accepted only, or top-3 fallback).
+    - loc_mem=True (default): keep all accepted articles; from rejected ones,
+      drop judge_law articles with 0 matched elements when accepted is non-empty
+      (removes unrelated crime noise like 'mua bán người'), and cap remaining
+      rejected articles to max_rejected_in_answer.
+    - loc_mem=False: keep all candidates (accepted first, then rejected).
+    """
+    accepted = [n for n in candidates if judgments[n]["ap_dung"]]
+    fallback = not accepted
+    if cfg["loc_theo_judge"]:
+        return accepted or candidates[:3], fallback
+    rejected = [n for n in candidates if n not in accepted]
+    if not cfg.get("loc_mem", True):
+        return accepted + rejected, fallback
+    useful = [
+        n for n in rejected
+        if judgments[n].get("cach") != "judge_law" or judgments[n].get("so_dung", 0) > 0
+    ]
+    zero_match = [n for n in rejected if n not in useful]
+    cap = int(cfg.get("max_rejected_in_answer", 3))
+    if accepted:
+        return accepted + useful[:cap], fallback
+    return (useful + zero_match)[: max(5, cap)], fallback
+
+
+def _parse_ref_year_month(cfg: Dict) -> Tuple[int, int]:
+    val = str(cfg.get("ngay_hien_tai") or "").strip()
+    m = re.search(r"(\d{1,2})\s*[/\-]\s*((?:19|20)\d{2})", val)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    today = datetime.date.today()
+    return today.year, today.month
+
+
 def answer_question(
     g: HierarGraph, question: str, generate: Generate, embed: Embed, cfg: Optional[Dict] = None,
     progress: Optional[Callable[[str, Dict], None]] = None,
@@ -581,7 +786,8 @@ def answer_question(
     result."""
     cfg = {**DEFAULTS, **(cfg or {})}
     report = progress or (lambda step, info: None)
-    rewrite = rewrite_question(question, generate) if cfg["dien_dat_lai"] else ""
+    date_note = _current_date_note(cfg)
+    rewrite = rewrite_question(question, generate, date_note) if cfg["dien_dat_lai"] else ""
     report("dien_dat_lai", {"text": rewrite})
     description = ""
     if cfg["dung_an"]:  # features only serve the case routes
@@ -597,22 +803,106 @@ def answer_question(
         judgments[n] = judge_candidate(g, n, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"])
         report("tham_dinh", {"xong": i, "tong": len(retrieval["ung_vien"]), "dieu": law_label(g, n),
                              "ap_dung": judgments[n]["ap_dung"]})
-    accepted = [n for n in retrieval["ung_vien"] if judgments[n]["ap_dung"]]
-    fallback = not accepted
-    if cfg["loc_theo_judge"]:
-        used = accepted or retrieval["ung_vien"][:3]
-    else:
-        used = accepted + [n for n in retrieval["ung_vien"] if n not in accepted]
+    used, fallback = select_articles_for_answer(retrieval["ung_vien"], judgments, cfg)
     if cfg["xep_theo_do_chac"]:
         used = order_by_confidence(used, judgments, retrieval["tuyen"])
 
-    prompt = QA_ANSWER_PROMPT.format(
-        question=question, laws=render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
-    )
-    report("tra_loi", {"so_dieu": len(used)})
-    raw, answer, retried = answer_with_retry(prompt, generate, cfg["min_answer_words"], cfg["answer_max_tokens"])
+    # ---- Module 1 & 2: PPR + PoG/Self-RAG Adaptive 2nd-Hop Graph Explorer ----
+    hop2_trace = None
+    if cfg.get("use_adaptive_hop2") or cfg.get("use_ppr_links"):
+        q_vec_for_hop2 = embed(rewrite or question)
+        hop2_trace = run_adaptive_hop2(
+            g,
+            question,
+            current_laws=used,
+            all_candidates=retrieval["ung_vien"],
+            generate=generate if (cfg.get("use_adaptive_hop2") and cfg.get("hop2_llm_critic", True)) else None,
+            embed=embed,
+            query_vec=q_vec_for_hop2,
+            use_ppr=bool(cfg.get("use_ppr_links")),
+            use_llm_critic=bool(cfg.get("use_adaptive_hop2") and cfg.get("hop2_llm_critic", True)),
+            max_added=int(cfg.get("hop2_max_added", 4)),
+            law_label_fn=law_label,
+        )
+        for nid in hop2_trace["added"]:
+            if nid not in judgments:
+                judgments[nid] = judge_candidate(g, nid, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"])
+            if nid not in used:
+                used.append(nid)
+        hop2_trace = {
+            **hop2_trace,
+            "added": [law_label(g, n) for n in hop2_trace["added"]],
+        }
+
     shown = {law_label(g, n): g.node(n)["description"][: cfg["law_text_chars"]] for n in used}
-    return {
+    laws_rendered = render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
+
+    # ---- Module 3A: Deterministic Symbolic Pre-Calculator ----
+    symbolic_brief = None
+    if cfg.get("use_symbolic"):
+        ry, rm = _parse_ref_year_month(cfg)
+        symbolic_brief = build_symbolic_brief(question, shown, ref_year=ry, ref_month=rm)
+
+    # ---- Module 3B: Structured IRAC Syllogism Prompt (or baseline QA_ANSWER_PROMPT) ----
+    if cfg.get("use_irac_syllogism"):
+        prompt = build_irac_prompt(
+            question,
+            laws_rendered,
+            date_note=date_note,
+            symbolic_text=(symbolic_brief or {}).get("text", ""),
+        )
+    else:
+        sym_prefix = f"{symbolic_brief['text']}\n\n" if (symbolic_brief and symbolic_brief.get("text")) else ""
+        prompt = f"{date_note}\n\n{sym_prefix}" + QA_ANSWER_PROMPT.format(
+            question=question, laws=laws_rendered
+        )
+
+    use_think = bool(cfg.get("answer_think", False))
+    ans_tokens = cfg["answer_think_max_tokens"] if use_think else cfg["answer_max_tokens"]
+    if cfg.get("use_irac_syllogism") and not use_think:
+        ans_tokens = max(ans_tokens, 2304)
+
+    # ---- Module 4A: Tier-1 Deterministic Legal Guard ----
+    extra_issues_fn = None
+    if cfg.get("use_legal_verifier"):
+        extra_issues_fn = lambda ans: deterministic_legal_issues(question, ans, shown, symbolic_brief)
+
+    report("tra_loi", {"so_dieu": len(used)})
+    raw, answer, retried = answer_with_retry(
+        prompt,
+        generate,
+        cfg["min_answer_words"],
+        ans_tokens,
+        think=True if use_think else None,
+        shown_laws=shown,
+        verify_citations=bool(cfg.get("tu_sua_loi_trich_dan", False)),
+        extra_issues_fn=extra_issues_fn,
+    )
+
+    # ---- Module 4B: Tier-2 Conditional Factored CoVe Critic (ACL 2024) ----
+    cove_trace = None
+    if cfg.get("use_cove_verifier") and answer is not None:
+        t1_after = deterministic_legal_issues(question, answer, shown, symbolic_brief) if cfg.get("use_legal_verifier") else []
+        cove_trace = run_factored_cove(
+            question, answer, shown, generate, symbolic_brief=symbolic_brief, tier1_issues=t1_after
+        )
+        cove_issues = list(t1_after) + [x for x in cove_trace.get("extra_issues", []) if x not in t1_after]
+        if cove_issues:
+            bullet_list = "\n".join(f"- {it}" for it in cove_issues)
+            fix_prompt = prompt + QA_ANSWER_FIX_NOTE.format(issues=bullet_list)
+            raw_rev = _call_generate(generate, fix_prompt, max_tokens=ans_tokens, think=True if use_think else None)
+            ans_rev = parse_answer(raw_rev)
+            if ans_rev is not None:
+                t1_rev = deterministic_legal_issues(question, ans_rev, shown, symbolic_brief)
+                if len(t1_rev) <= len(t1_after):
+                    raw, answer, retried = raw_rev, ans_rev, True
+                    cove_trace["revised"] = True
+                else:
+                    cove_trace["revised"] = False
+            else:
+                cove_trace["revised"] = False
+
+    out = {
         "dien_dat_lai": rewrite,
         "dac_trung": description,
         "truy_xuat": {**retrieval, "ung_vien": [law_label(g, n) for n in retrieval["ung_vien"]],
@@ -627,6 +917,13 @@ def answer_question(
         "kiem_tra_trich_dan": check_citations((answer or {}).get("dieu_luat", []), shown),
         "nhac_ma_khong_trich": mentioned_not_cited(answer or {}),
     }
+    if hop2_trace is not None:
+        out["hop2"] = hop2_trace
+    if symbolic_brief is not None:
+        out["kiem_chung_so_lieu"] = symbolic_brief["facts"]
+    if cove_trace is not None:
+        out["cove_verifier"] = cove_trace
+    return out
 
 
 def order_by_confidence(laws: List[str], judgments: Dict[str, Dict], routes: Dict[str, List[str]]) -> List[str]:
@@ -637,17 +934,53 @@ def order_by_confidence(laws: List[str], judgments: Dict[str, Dict], routes: Dic
     return sorted(laws, key=lambda n: (not judgments.get(n, {}).get("ap_dung"), -n_routes[n], rank[n]))
 
 
-def answer_with_retry(prompt: str, generate: Generate, min_words: int, max_tokens: int = 1024):
-    """(raw, parsed answer, retried). A terse answer is asked again once,
-    with a note; the longer of the two is kept."""
-    raw = generate(prompt, max_tokens=max_tokens)
+def answer_with_retry(
+    prompt: str,
+    generate: Generate,
+    min_words: int,
+    max_tokens: int = 1024,
+    *,
+    think: Optional[bool] = None,
+    shown_laws: Optional[Dict[str, str]] = None,
+    verify_citations: bool = False,
+    extra_issues_fn: Optional[Callable[[Optional[Dict]], List[str]]] = None,
+):
+    """(raw, parsed answer, retried). Retries once if the answer is too short,
+    unparseable, or (when verify_citations=True / extra_issues_fn is set) has
+    citation or deterministic legal consistency issues."""
+    def _collect_issues(ans: Optional[Dict]) -> List[str]:
+        if extra_issues_fn is not None:
+            return extra_issues_fn(ans)
+        if verify_citations and shown_laws is not None:
+            return answer_issues(ans, shown_laws)
+        return []
+
+    raw = _call_generate(generate, prompt, max_tokens=max_tokens, think=think)
     answer = parse_answer(raw)
     n = len((answer or {}).get("cau_tra_loi", "").split())
-    if not min_words or n >= min_words:
+    too_short = bool(min_words and n < min_words)
+    issues = _collect_issues(answer)
+    if not too_short and not issues and answer is not None:
         return raw, answer, False
-    raw2 = generate(prompt + QA_ANSWER_TOO_SHORT_NOTE.format(n=n), max_tokens=max_tokens)
+
+    notes = []
+    if too_short:
+        notes.append(QA_ANSWER_TOO_SHORT_NOTE.format(n=n))
+    if issues:
+        bullet_list = "\n".join(f"- {it}" for it in issues)
+        notes.append(QA_ANSWER_FIX_NOTE.format(issues=bullet_list))
+    if not notes:
+        notes.append(QA_ANSWER_FIX_NOTE.format(issues="- Đầu ra không đúng định dạng JSON hợp lệ."))
+
+    raw2 = _call_generate(generate, prompt + "".join(notes), max_tokens=max_tokens, think=think)
     answer2 = parse_answer(raw2)
-    if answer2 and len(answer2.get("cau_tra_loi", "").split()) > n:
+    if answer2 is None:
+        return raw, answer, True
+    if answer is None:
+        return raw2, answer2, True
+    issues2 = _collect_issues(answer2)
+    n2 = len(answer2.get("cau_tra_loi", "").split())
+    if len(issues2) < len(issues) or (len(issues2) == len(issues) and n2 > n):
         return raw2, answer2, True
     return raw, answer, True
 
