@@ -115,3 +115,42 @@ def test_settings_and_client_do_not_read_dotenv(monkeypatch):
 def test_citation_label_matches_graph_labels():
     assert service.citation_label({"luat": "Bộ luật Tố tụng hình sự", "dieu": "155"}) == "BLTTHS Điều 155"
     assert service.citation_text({"luat": "BLHS", "dieu": "12"}) == "Điều 12 BLHS"
+
+
+def test_steps_for_mode_and_v3_reasoning_service():
+    assert [k for k, _ in service.steps_for_mode("v2")] == ["dien_dat_lai", "tim_dieu", "tham_dinh", "tra_loi"]
+    assert [k for k, _ in service.steps_for_mode("full")] == [
+        "dien_dat_lai", "tim_dieu", "tham_dinh", "hop2", "symbolic", "tra_loi", "cove"
+    ]
+
+    g, _ = build_base_graph(LAWS, [], fake_embed)
+
+    def fake_v3(prompt, max_tokens=None, think=None):
+        if "Coverage Critic" in prompt:
+            return '{"du_can_cu": true, "van_de_thieu": [], "tool_calls": []}'
+        if "Verification Planner" in prompt:
+            return '{"cau_hoi_kiem_chung": ["Điều 321 là tội đánh bạc đúng không?"]}'
+        if "đối chiếu văn bản luật ĐỘC LẬP" in prompt:
+            return '{"ket_qua": [{"cau_hoi": "Đ321?", "tra_loi_doc_lap": "Đúng."}]}'
+        if "So sánh CÂU TRẢ LỜI NHÁP" in prompt:
+            return '{"co_mau_thuan": false, "loi_can_sua": []}'
+        if "suy_luan_irac" in prompt:
+            return json.dumps({
+                "kiem_tra_so_lieu": "40 triệu đánh bạc qua mạng.",
+                "suy_luan_irac": {"van_de": "Đánh bạc qua mạng", "yeu_to_cau_thanh": "Cố ý", "gia_thuyet_doi_lap": "Đ321 vs Đ322"},
+                "cau_tra_loi": " ".join(["Hành vi đánh bạc qua mạng có thể bị truy cứu theo khoản 2 Điều 321 BLHS."] * 6),
+                "toi_danh": ["Tội đánh bạc"],
+                "dieu_luat": [{"luat": "BLHS", "dieu": "321", "khoan": "2", "diem": "c", "trich_dan": ""}],
+            }, ensure_ascii=False)
+        return fake_llm(prompt, max_tokens=max_tokens)
+
+    seen_steps = []
+    out = service.ask(
+        g, "Đánh bạc qua app 40 triệu có đi tù không?", fake_v3, fake_embed,
+        progress=lambda s, info: seen_steps.append(s), reasoning_mode="full",
+    )
+    assert "hop2" in seen_steps and "symbolic" in seen_steps and "cove" in seen_steps
+    assert out["reasoning_mode"] == "full"
+    assert out["irac"]["van_de"] == "Đánh bạc qua mạng"
+    assert out["symbolic"]  # Đ321 vs Đ322 invariant triggered
+    assert out["cove"] is not None

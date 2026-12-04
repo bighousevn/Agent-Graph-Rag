@@ -833,6 +833,7 @@ def answer_question(
             **hop2_trace,
             "added": [law_label(g, n) for n in hop2_trace["added"]],
         }
+        report("hop2", {"added": hop2_trace["added"], "reasons": hop2_trace.get("reasons") or []})
 
     shown = {law_label(g, n): g.node(n)["description"][: cfg["law_text_chars"]] for n in used}
     laws_rendered = render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
@@ -842,6 +843,7 @@ def answer_question(
     if cfg.get("use_symbolic"):
         ry, rm = _parse_ref_year_month(cfg)
         symbolic_brief = build_symbolic_brief(question, shown, ref_year=ry, ref_month=rm)
+        report("symbolic", {"facts": symbolic_brief["facts"]})
 
     # ---- Module 3B: Structured IRAC Syllogism Prompt (or baseline QA_ANSWER_PROMPT) ----
     if cfg.get("use_irac_syllogism"):
@@ -883,6 +885,7 @@ def answer_question(
     cove_trace = None
     if cfg.get("use_cove_verifier") and answer is not None:
         t1_after = deterministic_legal_issues(question, answer, shown, symbolic_brief) if cfg.get("use_legal_verifier") else []
+        report("cove", {"status": "running", "tier1_count": len(t1_after)})
         cove_trace = run_factored_cove(
             question, answer, shown, generate, symbolic_brief=symbolic_brief, tier1_issues=t1_after
         )
@@ -901,6 +904,12 @@ def answer_question(
                     cove_trace["revised"] = False
             else:
                 cove_trace["revised"] = False
+        report("cove", {
+            "status": "done",
+            "triggered": bool(cove_trace.get("triggered")),
+            "revised": bool(cove_trace.get("revised")),
+            "n_questions": len(cove_trace.get("questions") or []),
+        })
 
     out = {
         "dien_dat_lai": rewrite,
