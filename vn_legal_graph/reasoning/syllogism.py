@@ -48,7 +48,8 @@ _MULTI_ACTOR_IRAC_RULES = """
      (iii) Ranh giới đồng phạm và HÀNH VI VƯỢT QUÁ CỦA NGƯỜI THỰC HÀNH (khoản 4 Điều 17 BLHS — người đồng phạm không phải chịu trách nhiệm về hành vi vượt quá của người thực hành nếu không có ý chí chung);
      (iv) Giai đoạn phạm tội (phạm tội chưa đạt theo Điều 15 BLHS) và các phương án dự phòng khi đề bài CHƯA nêu rõ ý thức chủ quan (ví dụ phân nhánh rõ giữa Giết người/Giết người chưa đạt với Cố ý gây thương tích, hoặc giữa Giết người lỗi cố ý gián tiếp với Không cứu giúp người đang ở trong tình trạng nguy hiểm đến tính mạng).
    - CHỐNG GÁN SAI CƯỠNG ÉP: Tuyệt đối KHÔNG gán một hành vi sang tội danh sai bản chất chỉ vì trùng một từ đơn lẻ (ví dụ đe dọa báo công an để đòi tiền là xâm phạm quyền sở hữu — Cưỡng đoạt tài sản, TUYỆT ĐỐI KHÔNG phải Đe dọa giết người). Nếu một điều luật phù hợp chưa có trong tài liệu cung cấp, nêu rõ bản chất pháp lý chính xác thay vì gán cưỡng ép vào điều sai.
-   - ĐỘ DÀI LINH HOẠT: Với tình huống đa chủ thể này, "cau_tra_loi" được mở rộng lên **250–600 từ** (ghi rõ từng chủ thể A, B, C, D và đủ các nhánh giả thiết quan trọng), ưu tiên sự chính xác và đầy đủ thay vì nén gọn 80–200 từ.
+   - TRẢ LỜI ĐẦY ĐỦ CÁC CÂU HỎI PHỤ: Nếu đề bài có danh sách câu hỏi đánh số (1., 2., 3., ...), BẮT BUỘC trả lời ĐỦ và ĐÁNH SỐ TƯƠNG ỨNG từng mục (1., 2., 3., ...) trong "cau_tra_loi", không bỏ sót câu nào (mỗi mục súc tích 2–4 câu chặt chẽ).
+   - ĐỘ DÀI LINH HOẠT: Với tình huống đa chủ thể này, "cau_tra_loi" khoảng **350–650 từ** — vừa đủ tách rạch ròi từng chủ thể và trả lời đủ mọi câu hỏi phụ, vừa gọn gàng để JSON kết thúc hoàn chỉnh không bị cắt cụt.
 """
 
 
@@ -70,12 +71,12 @@ def build_irac_prompt(
         # Replace the short single-actor length constraint so rule 8 and rule 17 do not conflict.
         base = base.replace(
             "8. Độ dài khoảng 80-200 từ; không chép lại nguyên văn cả điều luật.",
-            "8. Độ dài khoảng 250-550 từ (trình bày tách rõ từng chủ thể A, B, C, D... kèm đủ giả thiết về lỗi/quan hệ nhân quả); không chép lại nguyên văn cả điều luật.",
+            "8. Độ dài khoảng 350-650 từ (súc tích, trình bày tách rõ từng chủ thể A, B, C, D... và đánh số đủ các câu hỏi phụ nếu có, kèm giả thiết về lỗi/quan hệ nhân quả); không chép lại nguyên văn cả điều luật.",
             1,
         )
         base = base.replace(
             '"cau_tra_loi": "<đoạn văn 80-200 từ: kết luận, căn cứ, phân tích>"',
-            '"cau_tra_loi": "<phân tích chi tiết 250-550 từ, tách rõ từng chủ thể: kết luận, căn cứ, phân tích lỗi và giả thiết dự phòng>"',
+            '"cau_tra_loi": "<phân tích súc tích 350-650 từ, tách rõ từng chủ thể và đánh số trả lời đủ mọi câu hỏi phụ>"',
             1,
         )
     if anchor_rules in base:

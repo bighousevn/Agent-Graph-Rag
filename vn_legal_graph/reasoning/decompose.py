@@ -100,20 +100,20 @@ def needs_actor_decomposition(question: str) -> bool:
 
 
 ACTOR_DECOMPOSE_PROMPT = """Bạn là chuyên gia phân tích cấu trúc vụ án hình sự Việt Nam.
-Nhiệm vụ: đọc tình huống dưới đây và PHÂN RÃ TÁCH RIÊNG từng chủ thể (A, B, C, D... hoặc từng cá nhân có hành vi pháp lý) để tránh trộn lẫn hành vi và ý thức chủ quan giữa các người với nhau.
+Nhiệm vụ: đọc tình huống và các câu hỏi dưới đây, PHÂN RÃ TÁCH RIÊNG từng chủ thể (A, B, C, D... hoặc từng cá nhân có hành vi pháp lý) để tránh trộn lẫn hành vi và ý thức chủ quan giữa các người với nhau.
 
-Quy tắc bắt buộc:
-1. Chỉ liệt kê các chủ thể thực sự có hành vi cần đánh giá trách nhiệm pháp lý (không gộp người bị hại vào danh sách bị can/người thực hiện hành vi, trừ khi bị hại cũng có hành vi vi phạm).
-2. Với MỖI chủ thể, ghi chính xác:
+Quy tắc bắt buộc (viết NGẮN GỌN, súc tích để JSON gọn đẹp):
+1. Chỉ liệt kê các chủ thể thực sự có hành vi cần đánh giá trách nhiệm pháp lý (không gộp người bị hại vào danh sách bị can).
+2. Với MỖI chủ thể, ghi ngắn gọn và TRUNG THỰC 100% VỚI ĐỀ BÀI:
    - "chu_the": tên/ký hiệu (ví dụ "A", "B", "C", "D").
-   - "hanh_vi": danh sách ngắn các hành vi khách quan CHÍNH NGƯỜI ĐÓ trực tiếp thực hiện hoặc chỉ đạo (tuyệt đối không gán hành vi của người khác sang người này).
-   - "y_thuc_loi": ý thức chủ quan/nhận thức của chính người đó tại thời điểm hành động (ví dụ: "chỉ bàn bắt cóc, tin nạn nhân đã chết khi bảo chôn", "đánh nạn nhân ngất rồi tưởng đã chết", "biết nạn nhân còn thở nhưng vẫn chôn sống", "cố ý đe dọa tố cáo để đòi tiền"); nêu rõ nếu đề bài CHƯA nói rõ ý chí chủ quan.
-   - "truy_van_hanh_vi": 1 cụm câu pháp lý độc lập mô tả riêng hành vi của chủ thể này để tra cứu điều luật (không nhắc hành vi của chủ thể khác để tránh nhiễu).
-   - "toi_danh_nghi_van": 1 đến 3 tên tội danh theo Bộ luật Hình sự Việt Nam có thể cần xem xét hoặc loại trừ cho RIÊNG chủ thể này (bắt đầu bằng "Tội ..."; bao gồm cả tội danh dự phòng nếu chưa rõ lỗi).
-3. "van_de_phan_chung": danh sách ngắn (tối đa 5 cụm từ pháp lý) các quy định Phần chung BLHS cần đối chiếu (ví dụ: "đồng phạm và hành vi vượt quá của người thực hành", "phạm tội chưa đạt", "cố ý phạm tội", "vô ý phạm tội", "chuẩn bị phạm tội"). Chỉ nêu vấn đề thực sự phát sinh từ tình huống.
+   - "hanh_vi": tối đa 3 cụm từ ngắn nêu ĐÚNG hành vi khách quan CHÍNH NGƯỜI ĐÓ thực hiện/chỉ đạo theo nguyên văn đề bài (tuyệt đối không gán hành vi của người này cho người kia, và không suy diễn thêm tình tiết trái với nhận thức đề bài nêu).
+   - "y_thuc_loi": 1 câu ngắn nêu đúng nhận thức/lời khai của người đó và điểm đề bài chưa nêu rõ.
+   - "truy_van_hanh_vi": 1 cụm câu ngắn độc lập mô tả riêng hành vi của chủ thể này để tra cứu luật (không nhắc hành vi chủ thể khác).
+   - "toi_danh_nghi_van": 1 đến 3 tên tội danh theo BLHS Việt Nam cần xem xét hoặc loại trừ cho RIÊNG chủ thể này (bắt đầu bằng "Tội ...", CHỈ ghi tên tội tiếng Việt, TUYỆT ĐỐI KHÔNG ghi số điều trong ngoặc).
+3. "van_de_phan_chung": danh sách ngắn (tối đa 6 cụm từ pháp lý) các quy định Phần chung BLHS được hỏi hoặc cần đối chiếu (ví dụ: "đồng phạm", "phạm tội chưa đạt", "cố ý phạm tội", "vô ý phạm tội", "tổng hợp hình phạt trong trường hợp phạm nhiều tội", "vượt quá giới hạn phòng vệ chính đáng").
 4. Nếu tình huống thực chất chỉ có 1 chủ thể đơn giản, đặt "da_chu_the": false và "cac_chu_the": [].
 
-Tình huống:
+Tình huống và câu hỏi:
 ```
 {question}
 ```
@@ -125,8 +125,8 @@ Chỉ trả lời đúng 1 JSON hợp lệ (không giải thích ngoài JSON):
     {{
       "chu_the": "<tên/ký hiệu>",
       "hanh_vi": ["<hành vi 1>", "..."],
-      "y_thuc_loi": "<ý thức chủ quan / nhận thức / điểm chưa rõ>",
-      "truy_van_hanh_vi": "<1 câu pháp lý độc lập cho riêng chủ thể này>",
+      "y_thuc_loi": "<1 câu ngắn>",
+      "truy_van_hanh_vi": "<1 câu ngắn độc lập>",
       "toi_danh_nghi_van": ["Tội ..."]
     }}
   ],
@@ -159,9 +159,9 @@ def parse_decomposition_json(text: str) -> Optional[Dict]:
             "hanh_vi": acts[:5],
             "y_thuc_loi": str(item.get("y_thuc_loi") or "").strip(),
             "truy_van_hanh_vi": str(item.get("truy_van_hanh_vi") or "").strip(),
-            "toi_danh_nghi_van": crimes[:3],
+            "toi_danh_nghi_van": crimes[:4],
         })
-    general = [str(x).strip() for x in (obj.get("van_de_phan_chung") or []) if str(x).strip()][:5]
+    general = [str(x).strip() for x in (obj.get("van_de_phan_chung") or []) if str(x).strip()][:6]
     is_multi = bool(obj.get("da_chu_the", False)) and len(actors) >= 2
     return {
         "da_chu_the": is_multi,
@@ -174,7 +174,7 @@ def decompose_case_actors(question: str, generate: Generate) -> Dict:
     """Run Actor-Act decomposition only when structural gate triggers."""
     if not needs_actor_decomposition(question):
         return {"da_chu_the": False, "cac_chu_the": [], "van_de_phan_chung": []}
-    raw = generate(ACTOR_DECOMPOSE_PROMPT.format(question=question), max_tokens=1024)
+    raw = generate(ACTOR_DECOMPOSE_PROMPT.format(question=question), max_tokens=2048)
     parsed = parse_decomposition_json(raw)
     if not parsed:
         return {"da_chu_the": False, "cac_chu_the": [], "van_de_phan_chung": []}

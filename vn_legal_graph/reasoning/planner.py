@@ -50,7 +50,7 @@ Các điều luật hiện đã chọn:
 Chỉ trả lời đúng 1 JSON (không giải thích ngoài JSON):
 - Nếu đã đủ điều luật để trả lời chính xác mọi ý và mọi chủ thể trong câu hỏi:
   {{"du_can_cu": true, "van_de_thieu": [], "tool_calls": []}}
-- Nếu CÒN THIẾU điều luật then chốt (ví dụ còn chủ thể/hành vi độc lập chưa có đúng tội danh, hoặc thiếu điều Phần chung về đồng phạm/vượt quá/chưa đạt/lỗi), đề xuất tối đa {max_tool_calls} lệnh gọi công cụ trong các loại:
+- Nếu CÒN THIẾU điều luật then chốt (ví dụ còn chủ thể/hành vi độc lập chưa có đúng tội danh, hoặc thiếu điều Phần chung về đồng phạm/vượt quá/chưa đạt/lỗi/tổng hợp hình phạt), đề xuất tối đa {max_tool_calls} lệnh gọi công cụ trong các loại (LƯU Ý: nếu không chắc chắn 100% số điều luật theo BLHS 2015, LUÔN dùng `search_in_code` với tên tội/chế định tiếng Việt thay vì đoán số điều bằng `lookup_article`):
   1. {{"tool": "lookup_article", "bo_luat": "BLHS|BLTTHS|BLDS|TGTG|THAHS|XLVPHC|ND282|ND250|TTLT01", "dieu": "<số điều>"}}
   2. {{"tool": "search_in_code", "bo_luat": "BLHS|BLTTHS|BLDS|TGTG|THAHS|XLVPHC|ND282|ND250|TTLT01", "query": "<cụm từ pháp lý ngắn>"}}
   3. {{"tool": "expand_law_deps"}}
@@ -157,15 +157,20 @@ def run_adaptive_hop2(
         parsed = parse_critic_json(raw)
         critic_out = parsed
         if parsed and not parsed.get("du_can_cu", True):
+            per_tool_cap = 1 if max_tool_calls >= 3 else 2
             for call in (parsed.get("tool_calls") or [])[: max(1, int(max_tool_calls))]:
                 if not isinstance(call, dict):
                     continue
                 found = execute_graph_tool(g, call, current_laws, embed, query_vec)
                 executed_tools.append({"call": call, "found": found})
+                kept_for_call = 0
                 for nid in found:
                     if nid not in current_laws and nid not in added and len(added) < max_added:
                         added.append(nid)
                         reasons.append(f"Coverage Critic ({call.get('tool')})")
+                        kept_for_call += 1
+                        if kept_for_call >= per_tool_cap:
+                            break
 
     return {
         "added": added,

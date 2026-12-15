@@ -654,6 +654,43 @@ def reranked_cases(g: HierarGraph, query_vec, query_text: str, generate: Generat
     return {"cum": kept_clusters, "an_ung_vien": pool, "an": kept}
 
 
+_EXPLICIT_ART_RE = re.compile(
+    r"\bđiều\s+(\d{1,3}[a-z]?)(?:\s+(?:của\s+)?(BLTTHS|Bộ luật Tố tụng hình sự|BLDS|Bộ luật Dân sự|BLHS|Bộ luật Hình sự|THAHS|TGTG|XLVPHC|NĐ\s*282|NĐ\s*250|TTLT\s*01))?",
+    re.I,
+)
+
+
+def _explicit_question_articles(g: HierarGraph, question: str) -> List[str]:
+    """Resolve statute articles explicitly named by the user in the question
+    (e.g. 'Điều 17 BLHS', 'Điều 155 BLTTHS'). Purely generic, zero crime rules."""
+    found: List[str] = []
+    for m in _EXPLICIT_ART_RE.finditer(question or ""):
+        art = m.group(1).lower()
+        raw_code = (m.group(2) or "BLHS").upper()
+        if "TỐ TỤNG" in raw_code or "BLTTHS" in raw_code:
+            code = "BLTTHS"
+        elif "DÂN SỰ" in raw_code or "BLDS" in raw_code:
+            code = "BLDS"
+        elif "THAHS" in raw_code:
+            code = "THAHS"
+        elif "TGTG" in raw_code:
+            code = "TGTG"
+        elif "XLVPHC" in raw_code:
+            code = "XLVPHC"
+        elif "282" in raw_code:
+            code = "ND282"
+        elif "250" in raw_code:
+            code = "ND250"
+        elif "01" in raw_code:
+            code = "TTLT01"
+        else:
+            code = "BLHS"
+        nid = lookup_article(g, code, art)
+        if nid and nid not in found:
+            found.append(nid)
+    return found
+
+
 def _actor_route_laws(
     g: HierarGraph, decomp: Optional[Dict], embed: Embed
 ) -> Tuple[List[str], List[str], List[Dict]]:
@@ -750,6 +787,9 @@ def retrieve_candidates(
             )
 
     is_multi = bool(actor_decomp and actor_decomp.get("da_chu_the"))
+    explicit_laws = _explicit_question_articles(g, question)
+    if explicit_laws:
+        routes["neu_truc_tiep"] = explicit_laws
     actor_hits: List[Dict] = []
     if is_multi:
         actor_crime_laws, actor_gen_laws, actor_hits = _actor_route_laws(g, actor_decomp, embed)
@@ -777,13 +817,13 @@ def retrieve_candidates(
             if filtered:
                 routes[r_key] = filtered
 
-    order = ["phan_ra_chu_the", "llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
+    order = ["neu_truc_tiep", "phan_ra_chu_the", "llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
     candidates: List[str] = []
     for r in order:
         for law in routes.get(r, []):
             if law not in candidates:
                 candidates.append(law)
-    max_cand = max(cfg["max_candidates"], 14) if is_multi else cfg["max_candidates"]
+    max_cand = max(cfg["max_candidates"], 16) if is_multi else cfg["max_candidates"]
     candidates = candidates[:max_cand]
     extra = [n for n in routes.get("van_de_phap_ly", []) if n not in candidates][:gen_slots]
     return {
@@ -1127,8 +1167,19 @@ def answer_question(
         }
         report("hop2", {"added": hop2_trace["added"], "reasons": hop2_trace.get("reasons") or []})
 
-    shown = {law_label(g, n): g.node(n)["description"][: cfg["law_text_chars"]] for n in used}
-    laws_rendered = render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
+    # Keep total rendered prompt comfortably inside Ollama's 16k context window
+    # when a multi-actor case brings 10-16 statutes into Step 6.
+    render_cfg = (
+        {
+            **cfg,
+            "law_text_chars": min(int(cfg["law_text_chars"]), 3500),
+            "guidance_chars": min(int(cfg["guidance_chars"]), 1200),
+        }
+        if len(used) >= 10
+        else cfg
+    )
+    shown = {law_label(g, n): g.node(n)["description"][: render_cfg["law_text_chars"]] for n in used}
+    laws_rendered = render_laws_for_answer(g, used, render_cfg, judgments, embed(question), embed)
 
     # ---- Module 3A: Deterministic Symbolic Pre-Calculator ----
     symbolic_brief = None
@@ -1158,7 +1209,7 @@ def answer_question(
     use_think = bool(cfg.get("answer_think", False))
     ans_tokens = cfg["answer_think_max_tokens"] if use_think else cfg["answer_max_tokens"]
     if cfg.get("use_irac_syllogism") and not use_think and not cfg.get("judge_fast"):
-        ans_tokens = max(ans_tokens, 3200 if is_multi_actor else 2304)
+        ans_tokens = max(ans_tokens, 4096 if is_multi_actor else 2304)
 
     # ---- Module 4A: Tier-1 Deterministic Legal Guard ----
     extra_issues_fn = None
@@ -1197,21 +1248,23 @@ def answer_question(
                 actor_summary=actor_summary,
             )
         # Open-Retrieval CoVe Escape Hatch: if CoVe spotted a missing statute
-        # (e.g. "BLHS:170"), pull it from HierarGraph before regenerating.
+        # (e.g. "BLHS:170" or bare "17"), pull it from HierarGraph before regenerating.
         cove_added_labels: List[str] = []
         for spec in cove_trace.get("missing_articles") or []:
-            m_spec = re.match(r"^\s*([A-Za-z0-9]+)\s*[:\s]\s*(?:Điều\s*)?(\d+[a-z]?)\s*$", str(spec), re.I)
+            s_spec = str(spec).strip()
+            m_spec = re.match(r"^(?:([A-Za-z0-9]+)\s*[:\s]\s*)?(?:Điều\s*)?(\d+[a-z]?)$", s_spec, re.I)
             if not m_spec:
                 continue
-            nid = lookup_article(g, m_spec.group(1).upper(), m_spec.group(2).lower())
+            code = (m_spec.group(1) or "BLHS").upper()
+            nid = lookup_article(g, code, m_spec.group(2).lower())
             if nid and nid not in used:
                 used.append(nid)
                 judgments.setdefault(nid, {"cach": "don_gian", "ap_dung": True})
-                shown[law_label(g, nid)] = g.node(nid)["description"][: cfg["law_text_chars"]]
+                shown[law_label(g, nid)] = g.node(nid)["description"][: render_cfg["law_text_chars"]]
                 cove_added_labels.append(law_label(g, nid))
         if cove_added_labels:
             cove_trace["open_retrieved"] = cove_added_labels
-            laws_rendered = render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
+            laws_rendered = render_laws_for_answer(g, used, render_cfg, judgments, embed(question), embed)
             prompt = _build_answer_prompt(laws_rendered)
 
         cove_issues = list(t1_after) + [x for x in cove_trace.get("extra_issues", []) if x not in t1_after]
