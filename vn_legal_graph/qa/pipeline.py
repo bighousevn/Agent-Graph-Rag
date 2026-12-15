@@ -36,6 +36,7 @@ import numpy as np
 
 from ..cases.features import build_prompt, concat_feature_description, parse_features, sanitize_features
 from ..graph.graph_db import HierarGraph
+from ..graph.legal_links import lookup_article
 from ..judge.judge_law import judge_law, parse_bool
 from ..prompts.vi import (
     JUDGE_LAW_SIMPLE_PROMPT,
@@ -51,6 +52,7 @@ from ..prompts.vi import (
     RETRIEVE_LAW_PROMPT,
 )
 from ..retrieval.search import cluster_cases, direct_cases
+from ..reasoning.decompose import decompose_case_actors, format_actor_matrix
 from ..reasoning.planner import run_adaptive_hop2
 from ..reasoning.syllogism import build_irac_prompt
 from ..reasoning.symbolic import build_symbolic_brief
@@ -132,6 +134,8 @@ DEFAULTS = {
     "loc_mem": True,
     "max_rejected_in_answer": 3,
     # ---- Legal Reasoning Layer ablation flags (all False = v2 baseline) ----
+    # Module 0: Adaptive Actor-Act Decomposition for multi-defendant criminal cases.
+    "use_actor_decomposition": False,
     # Module 1: HippoRAG-style PPR over REFERS_TO + LEGAL_DEP Law->Law edges.
     "use_ppr_links": False,
     # Module 2: PoG/Self-RAG Coverage Critic + bounded 2nd-hop Graph Tools.
@@ -186,6 +190,7 @@ REASONING_PRESETS: Dict[str, Dict] = {
         "guidance_chars": 1400,
     },
     "full": {
+        "use_actor_decomposition": True,
         "use_ppr_links": True,
         "use_adaptive_hop2": True,
         "use_symbolic": True,
@@ -649,9 +654,63 @@ def reranked_cases(g: HierarGraph, query_vec, query_text: str, generate: Generat
     return {"cum": kept_clusters, "an_ung_vien": pool, "an": kept}
 
 
+def _actor_route_laws(
+    g: HierarGraph, decomp: Optional[Dict], embed: Embed
+) -> Tuple[List[str], List[str], List[Dict]]:
+    """Per-actor isolated retrieval to eliminate Cross-Actor Semantic Bleed.
+
+    For each actor in ``decomp["cac_chu_the"]``:
+    - Looks up each suspected crime (top_k=1 Crime -> RELATED_CRIME Law),
+    - Searches Law nodes with the actor's isolated act query (top_k=1).
+    Also matches ``decomp["van_de_phan_chung"]`` against general-part titles
+    (e.g. BLHS Đ10, Đ15, Đ17).
+    """
+    if not decomp or not decomp.get("da_chu_the"):
+        return [], [], []
+    crime_laws: List[str] = []
+    general_laws: List[str] = []
+    hits: List[Dict] = []
+    seen_crime_names = set()
+
+    for actor in decomp.get("cac_chu_the") or []:
+        actor_name = actor.get("chu_the", "")
+        actor_found: List[str] = []
+        for cname in actor.get("toi_danh_nghi_van") or []:
+            key = cname.strip().lower()
+            if not key or key in seen_crime_names:
+                continue
+            seen_crime_names.add(key)
+            for crime_node, sim in g.search(embed(cname), "Crime", top_k=1):
+                for law in g.predecessors(crime_node, "RELATED_CRIME"):
+                    if law not in crime_laws:
+                        crime_laws.append(law)
+                    if law not in actor_found:
+                        actor_found.append(law)
+        act_q = str(actor.get("truy_van_hanh_vi") or "").strip()
+        if act_q:
+            for law, _sim in g.search(embed(act_q), "Law", top_k=1):
+                if law not in crime_laws:
+                    crime_laws.append(law)
+                if law not in actor_found:
+                    actor_found.append(law)
+        hits.append({"chu_the": actor_name, "dieu": [law_label(g, n) for n in actor_found]})
+
+    gen_issues = decomp.get("van_de_phan_chung") or []
+    if gen_issues:
+        index = general_title_index(g, embed)
+        for issue in gen_issues:
+            if not index or not issue.strip():
+                continue
+            qv = _unit(embed(issue))
+            best_n, _best_v = max(index, key=lambda x: float(x[1] @ qv))
+            if best_n not in general_laws:
+                general_laws.append(best_n)
+    return crime_laws, general_laws, hits
+
+
 def retrieve_candidates(
     g: HierarGraph, question: str, query_vec, generate: Generate, embed: Embed, cfg: Dict, query_text: str = "",
-    rewrite: str = "",
+    rewrite: str = "", actor_decomp: Optional[Dict] = None,
 ) -> Dict:
     """rewrite: the question in legal language; the LLM guesses read both,
     the vector searches use the rewrite when there is one."""
@@ -690,9 +749,21 @@ def retrieve_candidates(
                 g, question, generate, embed, cfg["laws_per_issue"], cfg["max_issues"], rewrite, question_vec
             )
 
-    if cfg["general_slots"] and len(routes.get("van_de_phap_ly", [])) < cfg["general_slots"]:
+    is_multi = bool(actor_decomp and actor_decomp.get("da_chu_the"))
+    actor_hits: List[Dict] = []
+    if is_multi:
+        actor_crime_laws, actor_gen_laws, actor_hits = _actor_route_laws(g, actor_decomp, embed)
+        routes["phan_ra_chu_the"] = actor_crime_laws
+        merged_gen: List[str] = []
+        for n in actor_gen_laws + routes.get("van_de_phap_ly", []):
+            if n not in merged_gen:
+                merged_gen.append(n)
+        routes["van_de_phap_ly"] = merged_gen
+
+    gen_slots = max(cfg["general_slots"], 8) if is_multi else cfg["general_slots"]
+    if gen_slots and len(routes.get("van_de_phap_ly", [])) < gen_slots:
         fallback_gen = search_general_titles(
-            g, f"{question} {rewrite}".strip(), question_vec, embed, cfg["general_slots"]
+            g, f"{question} {rewrite}".strip(), question_vec, embed, gen_slots
         )
         routes.setdefault("van_de_phap_ly", [])
         for n in fallback_gen:
@@ -706,19 +777,21 @@ def retrieve_candidates(
             if filtered:
                 routes[r_key] = filtered
 
-    order = ["llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
+    order = ["phan_ra_chu_the", "llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
     candidates: List[str] = []
     for r in order:
         for law in routes.get(r, []):
             if law not in candidates:
                 candidates.append(law)
-    candidates = candidates[: cfg["max_candidates"]]
-    extra = [n for n in routes.get("van_de_phap_ly", []) if n not in candidates][: cfg["general_slots"]]
+    max_cand = max(cfg["max_candidates"], 14) if is_multi else cfg["max_candidates"]
+    candidates = candidates[:max_cand]
+    extra = [n for n in routes.get("van_de_phap_ly", []) if n not in candidates][:gen_slots]
     return {
         "tuyen": routes,
         "rerank": rerank,
         "llm_toi_danh": crime_hits,
         "llm_van_de": issue_hits,
+        "phan_ra_truy_xuat": actor_hits,
         "ung_vien": candidates + extra,
     }
 
@@ -955,7 +1028,15 @@ def answer_question(
     report = progress or (lambda step, info: None)
     date_note = _current_date_note(cfg)
     rewrite = rewrite_question(question, generate, date_note) if cfg["dien_dat_lai"] else ""
-    report("dien_dat_lai", {"text": rewrite})
+    actor_decomp = decompose_case_actors(question, generate) if cfg.get("use_actor_decomposition") else {
+        "da_chu_the": False, "cac_chu_the": [], "van_de_phan_chung": []
+    }
+    is_multi_actor = bool(actor_decomp.get("da_chu_the"))
+    actor_summary = format_actor_matrix(actor_decomp)
+    report("dien_dat_lai", {
+        "text": rewrite,
+        "actors": [a["chu_the"] for a in (actor_decomp.get("cac_chu_the") or [])] if is_multi_actor else [],
+    })
     description = ""
     if cfg["dung_an"]:  # features only serve the case routes
         features = parse_features(generate(build_prompt(question)))
@@ -963,7 +1044,9 @@ def answer_question(
         description = concat_feature_description(features) if features else ""
     query_vec = embed(description or question)
 
-    retrieval = retrieve_candidates(g, question, query_vec, generate, embed, cfg, description, rewrite)
+    retrieval = retrieve_candidates(
+        g, question, query_vec, generate, embed, cfg, description, rewrite, actor_decomp=actor_decomp
+    )
     report("tim_dieu", {"ung_vien": [law_label(g, n) for n in retrieval["ung_vien"]]})
     judgments = {}
     workers = max(1, int(cfg.get("parallel_workers", 1)))
@@ -992,7 +1075,12 @@ def answer_question(
             judgments[n] = judge_candidate(g, n, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"], judge_fast)
             report("tham_dinh", {"xong": i, "tong": len(ung_vien), "dieu": law_label(g, n),
                                  "ap_dung": judgments[n]["ap_dung"]})
-    used, fallback = select_articles_for_answer(retrieval["ung_vien"], judgments, cfg)
+    select_cfg = (
+        {**cfg, "max_rejected_in_answer": max(int(cfg.get("max_rejected_in_answer", 3)), 6)}
+        if is_multi_actor
+        else cfg
+    )
+    used, fallback = select_articles_for_answer(retrieval["ung_vien"], judgments, select_cfg)
     if cfg["xep_theo_do_chac"]:
         used = order_by_confidence(used, judgments, retrieval["tuyen"])
 
@@ -1000,6 +1088,7 @@ def answer_question(
     hop2_trace = None
     if cfg.get("use_adaptive_hop2") or cfg.get("use_ppr_links"):
         q_vec_for_hop2 = embed(rewrite or question)
+        hop2_max = max(int(cfg.get("hop2_max_added", 4)), 6) if is_multi_actor else int(cfg.get("hop2_max_added", 4))
         hop2_trace = run_adaptive_hop2(
             g,
             question,
@@ -1010,8 +1099,10 @@ def answer_question(
             query_vec=q_vec_for_hop2,
             use_ppr=bool(cfg.get("use_ppr_links")),
             use_llm_critic=bool(cfg.get("use_adaptive_hop2") and cfg.get("hop2_llm_critic", True)),
-            max_added=int(cfg.get("hop2_max_added", 4)),
+            max_added=hop2_max,
             law_label_fn=law_label,
+            actor_summary=actor_summary,
+            max_tool_calls=4 if is_multi_actor else 2,
         )
         to_judge = [nid for nid in hop2_trace["added"] if nid not in judgments]
         if judge_fast and to_judge:
@@ -1047,23 +1138,27 @@ def answer_question(
         report("symbolic", {"facts": symbolic_brief["facts"]})
 
     # ---- Module 3B: Structured IRAC Syllogism Prompt (or baseline QA_ANSWER_PROMPT) ----
-    if cfg.get("use_irac_syllogism"):
-        prompt = build_irac_prompt(
-            question,
-            laws_rendered,
-            date_note=date_note,
-            symbolic_text=(symbolic_brief or {}).get("text", ""),
-        )
-    else:
+    def _build_answer_prompt(rendered_laws: str) -> str:
+        if cfg.get("use_irac_syllogism"):
+            return build_irac_prompt(
+                question,
+                rendered_laws,
+                date_note=date_note,
+                symbolic_text=(symbolic_brief or {}).get("text", ""),
+                actor_summary=actor_summary,
+            )
         sym_prefix = f"{symbolic_brief['text']}\n\n" if (symbolic_brief and symbolic_brief.get("text")) else ""
-        prompt = f"{date_note}\n\n{sym_prefix}" + QA_ANSWER_PROMPT.format(
-            question=question, laws=laws_rendered
+        act_prefix = f"{actor_summary}\n\n" if actor_summary else ""
+        return f"{date_note}\n\n{sym_prefix}{act_prefix}" + QA_ANSWER_PROMPT.format(
+            question=question, laws=rendered_laws
         )
+
+    prompt = _build_answer_prompt(laws_rendered)
 
     use_think = bool(cfg.get("answer_think", False))
     ans_tokens = cfg["answer_think_max_tokens"] if use_think else cfg["answer_max_tokens"]
     if cfg.get("use_irac_syllogism") and not use_think and not cfg.get("judge_fast"):
-        ans_tokens = max(ans_tokens, 2304)
+        ans_tokens = max(ans_tokens, 3200 if is_multi_actor else 2304)
 
     # ---- Module 4A: Tier-1 Deterministic Legal Guard ----
     extra_issues_fn = None
@@ -1089,13 +1184,41 @@ def answer_question(
     if cfg.get("use_cove_verifier") and answer is not None:
         t1_after = deterministic_legal_issues(question, answer, shown, symbolic_brief) if cfg.get("use_legal_verifier") else []
         report("cove", {"status": "running", "tier1_count": len(t1_after)})
-        if cfg.get("cove_only_on_flags") and not t1_after:
-            cove_trace = {"triggered": False, "revised": False, "reasons": [], "questions": [], "extra_issues": []}
+        if cfg.get("cove_only_on_flags") and not t1_after and not is_multi_actor:
+            cove_trace = {"triggered": False, "revised": False, "reasons": [], "questions": [], "extra_issues": [], "missing_articles": []}
         else:
             cove_trace = run_factored_cove(
-                question, answer, shown, generate, symbolic_brief=symbolic_brief, tier1_issues=t1_after
+                question,
+                answer,
+                shown,
+                generate,
+                symbolic_brief=symbolic_brief,
+                tier1_issues=t1_after,
+                actor_summary=actor_summary,
             )
+        # Open-Retrieval CoVe Escape Hatch: if CoVe spotted a missing statute
+        # (e.g. "BLHS:170"), pull it from HierarGraph before regenerating.
+        cove_added_labels: List[str] = []
+        for spec in cove_trace.get("missing_articles") or []:
+            m_spec = re.match(r"^\s*([A-Za-z0-9]+)\s*[:\s]\s*(?:Điều\s*)?(\d+[a-z]?)\s*$", str(spec), re.I)
+            if not m_spec:
+                continue
+            nid = lookup_article(g, m_spec.group(1).upper(), m_spec.group(2).lower())
+            if nid and nid not in used:
+                used.append(nid)
+                judgments.setdefault(nid, {"cach": "don_gian", "ap_dung": True})
+                shown[law_label(g, nid)] = g.node(nid)["description"][: cfg["law_text_chars"]]
+                cove_added_labels.append(law_label(g, nid))
+        if cove_added_labels:
+            cove_trace["open_retrieved"] = cove_added_labels
+            laws_rendered = render_laws_for_answer(g, used, cfg, judgments, embed(question), embed)
+            prompt = _build_answer_prompt(laws_rendered)
+
         cove_issues = list(t1_after) + [x for x in cove_trace.get("extra_issues", []) if x not in t1_after]
+        if cove_added_labels and not cove_issues:
+            cove_issues.append(
+                f"Đã bổ sung điều luật còn thiếu ({', '.join(cove_added_labels)}); hãy đối chiếu và cập nhật lại câu trả lời chính xác."
+            )
         if cove_issues:
             bullet_list = "\n".join(f"- {it}" for it in cove_issues)
             fix_prompt = prompt + QA_ANSWER_FIX_NOTE.format(issues=bullet_list)
@@ -1141,6 +1264,8 @@ def answer_question(
         "kiem_tra_trich_dan": check_citations((answer or {}).get("dieu_luat", []), shown),
         "nhac_ma_khong_trich": mentioned_not_cited(answer or {}),
     }
+    if is_multi_actor:
+        out["phan_ra_chu_the"] = actor_decomp
     if hop2_trace is not None:
         out["hop2"] = hop2_trace
     if symbolic_brief is not None:

@@ -192,6 +192,9 @@ class _AppState:
                 if self._graph is None:
                     gpath = os.getenv("GRAPH_PATH", str(ROOT / GRAPH_PATH))
                     self._graph = load_graph(gpath)
+                    from vn_legal_graph.graph.legal_links import enrich_legal_links
+
+                    enrich_legal_links(self._graph)
                     self._build_law_index(self._graph)
         return self._graph
 

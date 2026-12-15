@@ -38,25 +38,56 @@ _IRAC_JSON_INJECT = (
 _OLD_JSON_ANCHOR = '"kiem_tra_so_lieu": "<1-2 câu ngắn tự kiểm tra trước khi kết luận: tính tuổi theo thời điểm hiện tại, cộng/nhân giá trị thực tế bị chiếm đoạt, đối chiếu chính xác ngưỡng %/tiền/khối lượng và độ tuổi chủ thể ghi trong văn bản luật>",'
 
 
+_MULTI_ACTOR_IRAC_RULES = """
+17. QUY TẮC BẮT BUỘC CHO TÌNH HUỐNG ĐA CHỦ THỂ (nhiều bị can/người liên quan như A, B, C, D...):
+   - TÁCH RIÊNG hoàn toàn trách nhiệm hình sự của TỪNG CHỦ THỂ (ví dụ trình bày rõ từng mục cho A, B, C, D); TUYỆT ĐỐI KHÔNG mặc nhiên gộp tất cả vào cùng một tội danh khi ý chí chủ quan hoặc hành vi thực tế khác nhau.
+   - ĐỐI CHIẾU CHÍNH XÁC hành vi của đúng người (không nhầm hành vi người này sang người khác, ví dụ phân biệt rõ ai là người đánh, ai là người trực tiếp thực hiện hành vi gây chết người, ai chỉ đạo khi tin nạn nhân đã chết, ai thực hiện hành vi tống tiền/đòi tiền độc lập).
+   - XÉT RÕ 4 TRỤ CỘT ĐỊNH TỘI CHO TỪNG CHỦ THỂ:
+     (i) Ý thức chủ quan / lỗi tại thời điểm hành động (cố ý trực tiếp, cố ý gián tiếp, vô ý, hay sai lầm sự kiện — ví dụ tưởng nạn nhân đã chết);
+     (ii) Quan hệ nhân quả giữa hành vi của RIÊNG chủ thể đó với hậu quả xảy ra;
+     (iii) Ranh giới đồng phạm và HÀNH VI VƯỢT QUÁ CỦA NGƯỜI THỰC HÀNH (khoản 4 Điều 17 BLHS — người đồng phạm không phải chịu trách nhiệm về hành vi vượt quá của người thực hành nếu không có ý chí chung);
+     (iv) Giai đoạn phạm tội (phạm tội chưa đạt theo Điều 15 BLHS) và các phương án dự phòng khi đề bài CHƯA nêu rõ ý thức chủ quan (ví dụ phân nhánh rõ giữa Giết người/Giết người chưa đạt với Cố ý gây thương tích, hoặc giữa Giết người lỗi cố ý gián tiếp với Không cứu giúp người đang ở trong tình trạng nguy hiểm đến tính mạng).
+   - CHỐNG GÁN SAI CƯỠNG ÉP: Tuyệt đối KHÔNG gán một hành vi sang tội danh sai bản chất chỉ vì trùng một từ đơn lẻ (ví dụ đe dọa báo công an để đòi tiền là xâm phạm quyền sở hữu — Cưỡng đoạt tài sản, TUYỆT ĐỐI KHÔNG phải Đe dọa giết người). Nếu một điều luật phù hợp chưa có trong tài liệu cung cấp, nêu rõ bản chất pháp lý chính xác thay vì gán cưỡng ép vào điều sai.
+   - ĐỘ DÀI LINH HOẠT: Với tình huống đa chủ thể này, "cau_tra_loi" được mở rộng lên **250–600 từ** (ghi rõ từng chủ thể A, B, C, D và đủ các nhánh giả thiết quan trọng), ưu tiên sự chính xác và đầy đủ thay vì nén gọn 80–200 từ.
+"""
+
+
 def build_irac_prompt(
     question: str,
     laws_text: str,
     date_note: str = "",
     symbolic_text: str = "",
+    actor_summary: str = "",
 ) -> str:
     """Build the structured IRAC Legal Syllogism prompt on top of QA_ANSWER_PROMPT."""
     base = QA_ANSWER_PROMPT.format(question=question, laws=laws_text)
     if _OLD_JSON_ANCHOR in base:
         base = base.replace(_OLD_JSON_ANCHOR, _IRAC_JSON_INJECT, 1)
     anchor_rules = "\nĐầu ra là một đối tượng JSON duy nhất"
+    extra = _IRAC_EXTRA_RULES.strip()
+    if actor_summary and actor_summary.strip():
+        extra = extra + "\n" + _MULTI_ACTOR_IRAC_RULES.strip()
+        # Replace the short single-actor length constraint so rule 8 and rule 17 do not conflict.
+        base = base.replace(
+            "8. Độ dài khoảng 80-200 từ; không chép lại nguyên văn cả điều luật.",
+            "8. Độ dài khoảng 250-550 từ (trình bày tách rõ từng chủ thể A, B, C, D... kèm đủ giả thiết về lỗi/quan hệ nhân quả); không chép lại nguyên văn cả điều luật.",
+            1,
+        )
+        base = base.replace(
+            '"cau_tra_loi": "<đoạn văn 80-200 từ: kết luận, căn cứ, phân tích>"',
+            '"cau_tra_loi": "<phân tích chi tiết 250-550 từ, tách rõ từng chủ thể: kết luận, căn cứ, phân tích lỗi và giả thiết dự phòng>"',
+            1,
+        )
     if anchor_rules in base:
-        base = base.replace(anchor_rules, "\n" + _IRAC_EXTRA_RULES.strip() + "\n" + anchor_rules, 1)
+        base = base.replace(anchor_rules, "\n" + extra + "\n" + anchor_rules, 1)
 
     header_parts = []
     if date_note:
         header_parts.append(date_note)
     if symbolic_text and symbolic_text.strip():
         header_parts.append(symbolic_text.strip())
+    if actor_summary and actor_summary.strip():
+        header_parts.append(actor_summary.strip())
     if header_parts:
         return "\n\n".join(header_parts) + "\n\n" + base
     return base

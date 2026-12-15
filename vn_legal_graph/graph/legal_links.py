@@ -123,6 +123,12 @@ _STAR_DEPS: Tuple[Tuple[str, Tuple[str, str], Sequence[Tuple[str, str]]], ...] =
             ("ND250", "4"), ("ND250", "7"), ("ND250", "18"), ("ND250", "20"), ("ND250", "23"), ("ND250", "26"),
         ],
     ),
+    # Core criminal-liability doctrine cluster: accomplice & excess (Đ17) <-> mens rea (Đ10-11) & stages (Đ14-15)
+    (
+        "criminal_doctrine",
+        ("BLHS", "17"),
+        [("BLHS", "10"), ("BLHS", "11"), ("BLHS", "14"), ("BLHS", "15")],
+    ),
 )
 
 _PAIR_DEPS: Tuple[Tuple[str, Tuple[str, str], Tuple[str, str]], ...] = (
@@ -133,6 +139,10 @@ _PAIR_DEPS: Tuple[Tuple[str, Tuple[str, str], Tuple[str, str]], ...] = (
     ("penalty_modification", ("BLHS", "54"), ("BLHS", "51")),
     # Commonly confused crime pairs (for Counter-Hypothesis reasoning & retrieval)
     ("confusable_pair", ("BLHS", "168"), ("BLHS", "171")),  # Cướp vs Cướp giật
+    ("confusable_pair", ("BLHS", "168"), ("BLHS", "170")),  # Cướp vs Cưỡng đoạt tài sản
+    ("confusable_pair", ("BLHS", "169"), ("BLHS", "170")),  # Bắt cóc nhằm chiếm đoạt vs Cưỡng đoạt tài sản
+    ("confusable_pair", ("BLHS", "133"), ("BLHS", "170")),  # Đe dọa giết người vs Cưỡng đoạt tài sản bằng đe dọa
+    ("confusable_pair", ("BLHS", "123"), ("BLHS", "132")),  # Giết người vs Không cứu giúp người nguy hiểm tính mạng
     ("confusable_pair", ("BLHS", "174"), ("BLHS", "175")),  # Lừa đảo vs Lạm dụng tín nhiệm
     ("confusable_pair", ("BLHS", "134"), ("BLHS", "138")),  # Cố ý vs Vô ý gây thương tích
     ("confusable_pair", ("BLHS", "134"), ("BLHS", "123")),  # Gây thương tích vs Giết người

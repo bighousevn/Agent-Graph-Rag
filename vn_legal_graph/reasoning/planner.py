@@ -28,10 +28,10 @@ Embed = Callable[[str], object]
 VALID_CODES = frozenset({"BLHS", "BLTTHS", "BLDS", "XLVPHC", "ND282", "ND250", "TTLT01", "TGTG", "THAHS"})
 
 COVERAGE_CRITIC_PROMPT = """Bạn là bộ kiểm tra độ phủ căn cứ pháp lý (Coverage Critic) cho hệ thống LegalGraphRAG Việt Nam.
-Nhiệm vụ: xem câu hỏi và danh sách điều luật hiện có; xác định có vấn đề pháp lý quan trọng nào trong câu hỏi CHƯA có điều luật tương ứng không.
+Nhiệm vụ: xem câu hỏi và danh sách điều luật hiện có; xác định có vấn đề pháp lý quan trọng nào trong câu hỏi — hoặc có CHỦ THỂ / HÀNH VI ĐỘC LẬP nào — CHƯA có điều luật tương ứng không.
 
 Các bộ luật có trong kho dữ liệu:
-- BLHS (Bộ luật Hình sự: Phần chung Điều 1–107 về án treo Đ65, dưới khung Đ54, giảm nhẹ Đ51, giảm án Đ63, xóa án tích Đ69–73, bồi thường Đ48, phòng vệ Đ22; Phần tội phạm Điều 108–425)
+- BLHS (Bộ luật Hình sự: Phần chung Điều 1–107 về lỗi cố ý/vô ý Đ10–11, chuẩn bị/phạm tội chưa đạt Đ14–15, đồng phạm & vượt quá của người thực hành Đ17, phòng vệ Đ22, bồi thường Đ48, giảm nhẹ Đ51, dưới khung Đ54, giảm án Đ63, án treo Đ65, xóa án tích Đ69–73; Phần tội phạm Điều 108–425)
 - BLTTHS (Bộ luật Tố tụng hình sự: khởi tố theo yêu cầu bị hại Đ155, thời hạn tố giác Đ147, tạm đình chỉ Đ229, thời hạn giám định Đ208, định giá tài sản Đ215, kháng cáo Đ333/335, vật chứng Đ106)
 - BLDS (Bộ luật Dân sự 2015: giao dịch dân sự, sở hữu, hợp đồng vay tài sản, và Chương XX Điều 584–608 về bồi thường thiệt hại ngoài hợp đồng kèm NQ 02/2022/NQ-HĐTP)
 - TGTG (Luật Thi hành tạm giữ, tạm giam: thăm gặp Đ22, nhận quà/tiền lưu ký Đ24)
@@ -40,7 +40,7 @@ Các bộ luật có trong kho dữ liệu:
 - ND282 (Nghị định 282/2025/NĐ-CP về xử phạt hành chính ANTT, bạo lực gia đình, pháo)
 - ND250 (Nghị định 250/2025/NĐ-CP về Hội đồng định giá tài sản và trình tự, thủ tục định giá tài sản trong tố tụng hình sự)
 - TTLT01 (Thông tư liên tịch 01/2017/TTLT-BCA-BQP-BTC-BNN&PTNT-VKSNDTC về tiếp nhận, giải quyết tố giác, tin báo về tội phạm, kiến nghị khởi tố)
-
+{actor_section}
 Câu hỏi:
 {question}
 
@@ -48,9 +48,9 @@ Các điều luật hiện đã chọn:
 {current_laws}
 
 Chỉ trả lời đúng 1 JSON (không giải thích ngoài JSON):
-- Nếu đã đủ điều luật để trả lời chính xác mọi ý trong câu hỏi:
+- Nếu đã đủ điều luật để trả lời chính xác mọi ý và mọi chủ thể trong câu hỏi:
   {{"du_can_cu": true, "van_de_thieu": [], "tool_calls": []}}
-- Nếu CÒN THIẾU điều luật then chốt, đề xuất tối đa 2 lệnh gọi công cụ trong các loại:
+- Nếu CÒN THIẾU điều luật then chốt (ví dụ còn chủ thể/hành vi độc lập chưa có đúng tội danh, hoặc thiếu điều Phần chung về đồng phạm/vượt quá/chưa đạt/lỗi), đề xuất tối đa {max_tool_calls} lệnh gọi công cụ trong các loại:
   1. {{"tool": "lookup_article", "bo_luat": "BLHS|BLTTHS|BLDS|TGTG|THAHS|XLVPHC|ND282|ND250|TTLT01", "dieu": "<số điều>"}}
   2. {{"tool": "search_in_code", "bo_luat": "BLHS|BLTTHS|BLDS|TGTG|THAHS|XLVPHC|ND282|ND250|TTLT01", "query": "<cụm từ pháp lý ngắn>"}}
   3. {{"tool": "expand_law_deps"}}
@@ -109,6 +109,8 @@ def run_adaptive_hop2(
     use_llm_critic: bool = True,
     max_added: int = 4,
     law_label_fn: Optional[Callable[[HierarGraph, str], str]] = None,
+    actor_summary: str = "",
+    max_tool_calls: int = 2,
 ) -> Dict:
     """Perform bounded 2nd-hop graph exploration (max 1 round).
 
@@ -144,15 +146,18 @@ def run_adaptive_hop2(
             d = g.node(n)
             title = str(d.get("title") or d.get("description", "").split("\n", 1)[0])[:100]
             cur_lines.append(f"- {label_fn(g, n)}: {title}")
+        actor_section = f"\n{actor_summary.strip()}\n" if actor_summary and actor_summary.strip() else ""
         prompt = COVERAGE_CRITIC_PROMPT.format(
             question=question,
             current_laws="\n".join(cur_lines) or "(chưa có điều nào)",
+            actor_section=actor_section,
+            max_tool_calls=max(1, int(max_tool_calls)),
         )
         raw = generate(prompt, max_tokens=512)
         parsed = parse_critic_json(raw)
         critic_out = parsed
         if parsed and not parsed.get("du_can_cu", True):
-            for call in (parsed.get("tool_calls") or [])[:2]:
+            for call in (parsed.get("tool_calls") or [])[: max(1, int(max_tool_calls))]:
                 if not isinstance(call, dict):
                     continue
                 found = execute_graph_tool(g, call, current_laws, embed, query_vec)

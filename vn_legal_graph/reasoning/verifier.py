@@ -46,7 +46,11 @@ _NOT_REACHED_THIRD_RE = re.compile(
 _PRISON_PENALTY_RE = re.compile(r"phạt\s+tù|chung\s+thân|tử\s+hình|\d+\s*(?:-|đến)\s*\d+\s*năm\s*tù", re.I)
 
 
-COVE_PLAN_PROMPT = """Bạn là luật sư phản biện (Verification Planner). Hãy kiểm tra câu trả lời nháp dưới đây đối chiếu với câu hỏi để lập 2–3 câu hỏi kiểm chứng ĐỘC LẬP nhằm phát hiện lỗi sai pháp lý (nhầm tội danh, nhầm cấu thành, nhầm thẩm quyền, sai ngưỡng số liệu, sai Điều 155 BLTTHS, sai độ tuổi).
+COVE_PLAN_PROMPT = """Bạn là luật sư phản biện (Verification Planner). Hãy kiểm tra câu trả lời nháp dưới đây đối chiếu với câu hỏi và danh sách điều luật đã truy xuất để lập 2–4 câu hỏi kiểm chứng ĐỘC LẬP nhằm phát hiện lỗi sai pháp lý (nhầm tội danh, nhầm cấu thành, nhầm vai trò/hành vi giữa các chủ thể, quy chụp đồng phạm bỏ qua hành vi vượt quá khoản 4 Điều 17 BLHS hoặc lỗi/sai lầm sự kiện, nhầm thẩm quyền, sai ngưỡng số liệu, sai Điều 155 BLTTHS, sai độ tuổi).
+Tuyệt đối không tự bịa số điều luật không tồn tại trong BLHS Việt Nam; ưu tiên đối chiếu theo các điều luật đã truy xuất dưới đây.
+{actor_section}
+Các điều luật đã truy xuất:
+{law_labels}
 
 Câu hỏi người dùng:
 {question}
@@ -61,7 +65,7 @@ Chỉ trả lời đúng 1 JSON:
 {{"cau_hoi_kiem_chung": ["câu hỏi 1 (ngắn, cụ thể)", "câu hỏi 2"]}}"""
 
 
-COVE_ANSWER_INDEPENDENT_PROMPT = """Bạn là chuyên gia đối chiếu văn bản luật ĐỘC LẬP. Chỉ căn cứ vào NGUYÊN VĂN điều luật và mục KIỂM CHỨNG SỐ LIỆU bên dưới để trả lời ngắn gọn, chính xác từng câu hỏi kiểm chứng (KHÔNG đoán ngoài văn bản).
+COVE_ANSWER_INDEPENDENT_PROMPT = """Bạn là chuyên gia đối chiếu văn bản luật ĐỘC LẬP. Chỉ căn cứ vào NGUYÊN VĂN điều luật và mục KIỂM CHỨNG SỐ LIỆU bên dưới để trả lời ngắn gọn, chính xác từng câu hỏi kiểm chứng (KHÔNG đoán ngoài văn bản). Nếu nguyên văn điều luật trong tài liệu không khớp bản chất hành vi của một chủ thể, hãy nêu rõ không thỏa mãn điều đó và chỉ rõ điều luật cần tra cứu thêm nếu biết.
 
 {symbolic_block}
 
@@ -76,7 +80,7 @@ Chỉ trả lời đúng 1 JSON:
 
 
 COVE_JUDGE_PROMPT = """So sánh CÂU TRẢ LỜI NHÁP với KẾT QUẢ KIỂM CHỨNG ĐỘC LẬP bên dưới.
-Chỉ đánh dấu có mâu thuẫn ("co_mau_thuan": true) khi câu trả lời nháp thực sự SAI luật, SAI số liệu, NHẦM tội danh hoặc NHẦM thẩm quyền so với kết quả độc lập.
+Chỉ đánh dấu có mâu thuẫn ("co_mau_thuan": true) khi câu trả lời nháp thực sự SAI luật, SAI số liệu, NHẦM tội danh, NHẦM hành vi/vai trò giữa các chủ thể, quy chụp đồng phạm trái khoản 4 Điều 17 BLHS, hoặc NHẦM thẩm quyền so với kết quả độc lập.
 
 Câu trả lời nháp:
 {draft}
@@ -85,7 +89,7 @@ Kết quả kiểm chứng độc lập:
 {verified}
 
 Chỉ trả lời đúng 1 JSON:
-{{"co_mau_thuan": true/false, "loi_can_sua": ["<mô tả ngắn lỗi cụ thể cần sửa>", ...]}}"""
+{{"co_mau_thuan": true/false, "loi_can_sua": ["<mô tả ngắn lỗi cụ thể cần sửa>", ...], "dieu_con_thieu": ["<ví dụ BLHS:170 nếu phát hiện thiếu điều luật trong tài liệu, hoặc []>"]}}"""
 
 
 def _cited_blhs_articles(answer: Dict) -> List[int]:
@@ -197,12 +201,16 @@ def should_trigger_cove(
     shown_laws: Dict[str, str],
     tier1_issues: List[str],
     symbolic_brief: Optional[Dict] = None,
+    *,
+    is_multi_actor: bool = False,
 ) -> Tuple[bool, str]:
     """Self-RAG-style cost-aware gate for Tier-2 Factored CoVe."""
     if tier1_issues:
         return True, f"tier1_flags({len(tier1_issues)})"
     if not answer:
         return False, "no_answer"
+    if is_multi_actor:
+        return True, "multi_actor_case"
 
     # Trigger if symbolic boundary calculator fired (ages, 1/3 ratio, 15d appeal, multiplied USD)
     sym_struct = (symbolic_brief or {}).get("structured") or {}
@@ -249,31 +257,55 @@ def run_factored_cove(
     tier1_issues: Optional[List[str]] = None,
     *,
     force: bool = False,
+    actor_summary: str = "",
 ) -> Dict:
     """Run Tier-2 Factored Chain-of-Verification (ACL 2024).
 
     Returns ``{"triggered": bool, "trigger_reason": str, "questions": [...],
-    "verified": [...], "extra_issues": [...]}``.
+    "verified": [...], "extra_issues": [...], "missing_articles": [...]}``.
     """
     t1 = list(tier1_issues or [])
-    trigger, reason = (True, "forced") if force else should_trigger_cove(question, answer, shown_laws, t1, symbolic_brief)
+    is_multi = bool(actor_summary and actor_summary.strip())
+    trigger, reason = (
+        (True, "forced")
+        if force
+        else should_trigger_cove(question, answer, shown_laws, t1, symbolic_brief, is_multi_actor=is_multi)
+    )
     if not trigger or not answer:
-        return {"triggered": False, "trigger_reason": reason, "questions": [], "verified": [], "extra_issues": []}
+        return {
+            "triggered": False,
+            "trigger_reason": reason,
+            "questions": [],
+            "verified": [],
+            "extra_issues": [],
+            "missing_articles": [],
+        }
 
     draft = str(answer.get("cau_tra_loi") or "")
-    # Step 1: Plan 2-3 independent verification questions
+    actor_section = f"\n{actor_summary.strip()}\n" if is_multi else ""
+    law_labels = ", ".join(shown_laws.keys()) if shown_laws else "(không có)"
+    # Step 1: Plan 2-4 independent verification questions
     plan_raw = generate(
         COVE_PLAN_PROMPT.format(
+            actor_section=actor_section,
+            law_labels=law_labels,
             question=question,
             draft=draft,
             hints="\n".join(f"- {x}" for x in t1) if t1 else "(không có)",
         ),
-        max_tokens=256,
+        max_tokens=384 if is_multi else 256,
     )
     plan_obj = _parse_json_obj(plan_raw) or {}
-    v_questions = [str(q).strip() for q in (plan_obj.get("cau_hoi_kiem_chung") or []) if str(q).strip()][:3]
+    v_questions = [str(q).strip() for q in (plan_obj.get("cau_hoi_kiem_chung") or []) if str(q).strip()][: (4 if is_multi else 3)]
     if not v_questions:
-        return {"triggered": True, "trigger_reason": reason, "questions": [], "verified": [], "extra_issues": []}
+        return {
+            "triggered": True,
+            "trigger_reason": reason,
+            "questions": [],
+            "verified": [],
+            "extra_issues": [],
+            "missing_articles": [],
+        }
 
     # Step 2: Factored independent answering (NO draft shown -> prevents confirmation bias!)
     compact_laws = "\n\n".join(f"[{lbl}]\n{txt[:2200]}" for lbl, txt in shown_laws.items())
@@ -284,12 +316,19 @@ def run_factored_cove(
             laws=compact_laws,
             questions="\n".join(f"{i}. {q}" for i, q in enumerate(v_questions, 1)),
         ),
-        max_tokens=1024,
+        max_tokens=1280 if is_multi else 1024,
     )
     ans_obj = _parse_json_obj(ans_raw) or {}
     verified = ans_obj.get("ket_qua") or []
     if not verified:
-        return {"triggered": True, "trigger_reason": reason, "questions": v_questions, "verified": [], "extra_issues": []}
+        return {
+            "triggered": True,
+            "trigger_reason": reason,
+            "questions": v_questions,
+            "verified": [],
+            "extra_issues": [],
+            "missing_articles": [],
+        }
 
     # Step 3: Cross-check draft against independent answers
     ver_lines = "\n".join(
@@ -304,6 +343,9 @@ def run_factored_cove(
     extra_issues: List[str] = []
     if judge_obj.get("co_mau_thuan"):
         extra_issues = [str(x).strip() for x in (judge_obj.get("loi_can_sua") or []) if str(x).strip()]
+    missing_articles = [
+        str(x).strip() for x in (judge_obj.get("dieu_con_thieu") or []) if str(x).strip()
+    ][:4]
 
     return {
         "triggered": True,
@@ -311,4 +353,5 @@ def run_factored_cove(
         "questions": v_questions,
         "verified": verified,
         "extra_issues": extra_issues,
+        "missing_articles": missing_articles,
     }
