@@ -35,10 +35,17 @@ DATE_RE = re.compile(r"ngày (\d{1,2}) tháng (\d{1,2}) năm (\d{4})")
 # "Điều 134", "Điều 256a" followed (within a short window) by the code name.
 ARTICLE_REF_RE = re.compile(
     r"Điều\s+(\d+[a-zđ]?)\b(?:[^.;\n]{0,25}?)\s*(?:của\s+)?"
-    r"(Bộ luật Tố tụng hình sự|Bộ luật Hình sự|BLTTHS|BLHS)",
+    r"(Bộ luật Tố tụng hình sự|Bộ luật Hình sự|Bộ luật Dân sự|BLTTHS|BLHS|BLDS)",
     re.IGNORECASE,
 )
-CODE_OF = {"bộ luật tố tụng hình sự": "BLTTHS", "bltths": "BLTTHS", "bộ luật hình sự": "BLHS", "blhs": "BLHS"}
+CODE_OF = {
+    "bộ luật tố tụng hình sự": "BLTTHS",
+    "bltths": "BLTTHS",
+    "bộ luật hình sự": "BLHS",
+    "blhs": "BLHS",
+    "bộ luật dân sự": "BLDS",
+    "blds": "BLDS",
+}
 
 
 def letter_metadata(paragraphs: List[str], table_cells: List[str]) -> Dict[str, str]:

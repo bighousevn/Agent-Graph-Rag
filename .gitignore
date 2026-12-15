@@ -46,3 +46,7 @@ data/raw/fb/
 # Kaggle results downloaded by hand (may hold the Facebook questions): never commit
 results/
 results.zip
+
+# Frontend dependencies & build output
+frontend/node_modules/
+frontend/dist/

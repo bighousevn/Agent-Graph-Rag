@@ -16,6 +16,10 @@ ALIASES = {
     "bộ luật hình sự": "BLHS",
     "bltths": "BLTTHS",
     "bộ luật tố tụng hình sự": "BLTTHS",
+    "blds": "Bộ luật Dân sự",
+    "bộ luật dân sự": "Bộ luật Dân sự",
+    "bộ luật dân sự 2015": "Bộ luật Dân sự",
+    "bộ luật dân sự năm 2015": "Bộ luật Dân sự",
     "thahs": "Luật Thi hành án hình sự",
     "luật thi hành án hình sự": "Luật Thi hành án hình sự",
     "tgtg": "Luật Thi hành tạm giữ, tạm giam",
@@ -24,6 +28,12 @@ ALIASES = {
     "luật xử lý vi phạm hành chính": "Luật Xử lý vi phạm hành chính",
     "nd282": "Nghị định 282/2025/NĐ-CP",
     "nghị định 282/2025/nđ-cp": "Nghị định 282/2025/NĐ-CP",
+    "nd250": "Nghị định 250/2025/NĐ-CP",
+    "nghị định 250/2025/nđ-cp": "Nghị định 250/2025/NĐ-CP",
+    "ttlt01": "Thông tư liên tịch 01/2017/TTLT",
+    "thông tư liên tịch 01/2017/ttlt": "Thông tư liên tịch 01/2017/TTLT",
+    "thông tư liên tịch 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "Thông tư liên tịch 01/2017/TTLT",
+    "thông tư liên tịch số 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "Thông tư liên tịch 01/2017/TTLT",
 }
 
 

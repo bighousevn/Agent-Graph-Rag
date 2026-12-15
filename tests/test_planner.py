@@ -78,3 +78,19 @@ def test_hop2_llm_critic_executes_lookup_tool():
     )
     assert "law:54" in out["added"]
     assert len(out["tool_calls"]) == 1
+
+
+def test_hop2_has_no_keyword_shortcut_when_ppr_and_critic_off():
+    g = _build_test_graph()
+    out = run_adaptive_hop2(
+        g,
+        question="Em bị án 6 tháng tù, bao lâu được xóa án tích? Hỏi thêm về đánh bạc và gửi tiền lưu ký tạm giam.",
+        current_laws=["law:bltths:369"],
+        all_candidates=["law:bltths:369"],
+        generate=None,
+        embed=lambda s: np.array([1.0, 0.0, 0.0], dtype=np.float32),
+        query_vec=np.array([1.0, 0.0, 0.0], dtype=np.float32),
+        use_ppr=False,
+        use_llm_critic=False,
+    )
+    assert out["added"] == []

@@ -160,6 +160,45 @@ class LLMClient:
         data = resp.json()
         return strip_think(data["message"].get("content") or ""), data.get("done_reason") == "length"
 
+    def _ollama_chat_stream(
+        self, prompt: str, max_tokens: Optional[int], think: Optional[bool] = None, on_chunk=None
+    ):
+        """Stream tokens from Ollama's native /api/chat and return (full_text, truncated)."""
+        import requests
+
+        cfg = self.llm_config
+        use_think = self._use_think(think)
+        limit = max_tokens or cfg.max_tokens
+        body = {
+            "model": cfg.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": True,
+            "think": use_think,
+            "options": {"temperature": cfg.temperature, "num_predict": max(limit, OLLAMA_MIN_PREDICT)},
+        }
+        url = re.sub(r"/v1/?$", "", cfg.base_url.rstrip("/")) + "/api/chat"
+        extra = {"headers": cfg.headers} if cfg.headers else {}
+        chunks = []
+        truncated = False
+        with requests.post(url, json=body, timeout=cfg.timeout, stream=True, **extra) as resp:
+            resp.raise_for_status()
+            for raw_line in resp.iter_lines(decode_unicode=True):
+                if not raw_line:
+                    continue
+                try:
+                    data = json.loads(raw_line)
+                except json.JSONDecodeError:
+                    continue
+                delta = (data.get("message") or {}).get("content") or ""
+                if delta:
+                    chunks.append(delta)
+                    if on_chunk is not None:
+                        on_chunk(delta)
+                if data.get("done"):
+                    truncated = data.get("done_reason") == "length"
+                    break
+        return strip_think("".join(chunks)), truncated
+
     def generate(
         self,
         prompt: str,
@@ -167,9 +206,11 @@ class LLMClient:
         retries: int = 3,
         retry_delay: float = 2.0,
         think: Optional[bool] = None,
+        on_chunk=None,
     ) -> str:
         """Send a single-turn prompt to the configured LLM and return the
-        text response. Cached on disk when config.cache_llm_calls is True."""
+        text response. Cached on disk when config.cache_llm_calls is True.
+        When `on_chunk` is provided on Ollama, streams token deltas live."""
         cache_path = (
             self._cache_path(prompt, max_tokens, think=think)
             if self.config.cache_llm_calls
@@ -177,14 +218,20 @@ class LLMClient:
         )
         if cache_path and os.path.exists(cache_path):
             with open(cache_path, "r", encoding="utf-8") as f:
-                return json.load(f)["response"]
+                cached = json.load(f)["response"]
+            if on_chunk is not None and cached:
+                on_chunk(cached)
+            return cached
 
         client = None if self.llm_config.provider == "ollama" else self._get_client()
         last_error: Optional[Exception] = None
         for attempt in range(1, retries + 1):
             try:
                 if client is None:
-                    text, truncated = self._ollama_chat(prompt, max_tokens, think=think)
+                    if on_chunk is not None:
+                        text, truncated = self._ollama_chat_stream(prompt, max_tokens, think=think, on_chunk=on_chunk)
+                    else:
+                        text, truncated = self._ollama_chat(prompt, max_tokens, think=think)
                 else:
                     resp = client.chat.completions.create(
                         **self._request_kwargs(prompt, max_tokens, think=think)
@@ -192,6 +239,8 @@ class LLMClient:
                     choice = resp.choices[0]
                     text = strip_think(choice.message.content or "")
                     truncated = choice.finish_reason == "length"
+                    if on_chunk is not None and text:
+                        on_chunk(text)
                 if truncated:
                     # Cut off by the token limit: return it (the caller's
                     # parser decides), but never cache it, or a re-run with

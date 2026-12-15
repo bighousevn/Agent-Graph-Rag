@@ -24,6 +24,7 @@ Not done: splitting by defendant (a Q&A situation has no defendant list).
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime
 import inspect
 import json
@@ -145,6 +146,11 @@ DEFAULTS = {
     "use_legal_verifier": False,
     # Module 4B: Tier-2 conditional Factored CoVe Critic (ACL 2024).
     "use_cove_verifier": False,
+    # Interactive low-latency web controls (all safe defaults for offline batch).
+    "parallel_workers": 1,
+    "judge_fast": False,
+    "cove_only_on_flags": False,
+    "allowed_codes": None,
 }
 
 # Ready-to-run ablation presets for thesis evaluation & CLI (--reasoning-mode).
@@ -160,6 +166,25 @@ REASONING_PRESETS: Dict[str, Dict] = {
         "use_symbolic": True,
         "use_irac_syllogism": True,
     },
+    "web_fast": {
+        "use_ppr_links": True,
+        "use_adaptive_hop2": True,
+        "hop2_llm_critic": True,
+        "hop2_max_added": 2,
+        "use_symbolic": True,
+        "use_irac_syllogism": True,
+        "use_legal_verifier": True,
+        "use_cove_verifier": True,
+        "cove_only_on_flags": True,
+        "judge_fast": True,
+        "parallel_workers": 8,
+        "max_candidates": 4,
+        "general_slots": 3,
+        "max_issues": 3,
+        "law_text_chars": 2800,
+        "answer_max_tokens": 1600,
+        "guidance_chars": 1400,
+    },
     "full": {
         "use_ppr_links": True,
         "use_adaptive_hop2": True,
@@ -173,32 +198,107 @@ REASONING_PRESETS: Dict[str, Dict] = {
 
 # Display names for codes that are not obvious to the LLM.
 LAW_NAMES = {
+    "BLDS": "Bộ luật Dân sự",
     "XLVPHC": "Luật Xử lý vi phạm hành chính",
     "ND282": "Nghị định 282/2025/NĐ-CP",
+    "ND250": "Nghị định 250/2025/NĐ-CP",
+    "TTLT01": "Thông tư liên tịch 01/2017/TTLT",
     "THAHS": "Luật Thi hành án hình sự",
     "TGTG": "Luật Thi hành tạm giữ, tạm giam",
 }
 
 
+class _JsonStringFieldStreamer:
+    """Incrementally extract and unescape a single JSON string field (e.g.
+    "cau_tra_loi") from raw streaming LLM chunks and forward clean text deltas
+    to `emit(delta)` in real time."""
+
+    _KEY_RE = re.compile(r'"cau_tra_loi"\s*:\s*"')
+
+    def __init__(self, emit: Callable[[str], None]):
+        self.emit = emit
+        self._buf = ""
+        self._state = "seek"  # seek -> in_str -> done
+        self._esc = False
+        self._u_buf: Optional[str] = None
+
+    def feed(self, chunk: str) -> None:
+        if self._state == "done" or not chunk:
+            return
+        if self._state == "seek":
+            self._buf += chunk
+            m = self._KEY_RE.search(self._buf)
+            if not m:
+                if len(self._buf) > 4096:
+                    self._buf = self._buf[-64:]
+                return
+            rest = self._buf[m.end() :]
+            self._buf = ""
+            self._state = "in_str"
+            self._process_str(rest)
+        else:
+            self._process_str(chunk)
+
+    def _process_str(self, s: str) -> None:
+        out = []
+        for ch in s:
+            if self._state == "done":
+                break
+            if self._u_buf is not None:
+                self._u_buf += ch
+                if len(self._u_buf) == 4:
+                    try:
+                        out.append(chr(int(self._u_buf, 16)))
+                    except ValueError:
+                        out.append("\\u" + self._u_buf)
+                    self._u_buf = None
+                continue
+            if self._esc:
+                self._esc = False
+                if ch == "n":
+                    out.append("\n")
+                elif ch == "r":
+                    out.append("")
+                elif ch == "t":
+                    out.append("\t")
+                elif ch == "u":
+                    self._u_buf = ""
+                else:
+                    out.append(ch)
+                continue
+            if ch == "\\":
+                self._esc = True
+                continue
+            if ch == '"':
+                self._state = "done"
+                break
+            out.append(ch)
+        if out:
+            self.emit("".join(out))
+
+
 def _call_generate(
-    generate: Generate, prompt: str, max_tokens: Optional[int] = None, think: Optional[bool] = None
+    generate: Generate,
+    prompt: str,
+    max_tokens: Optional[int] = None,
+    think: Optional[bool] = None,
+    on_chunk: Optional[Callable[[str], None]] = None,
 ) -> str:
-    """Invoke generate(), forwarding `think` only when the callable accepts it
-    (so lightweight test fakes with signature `(prompt, max_tokens=None)` keep
-    working unchanged)."""
+    """Invoke generate(), forwarding `think` and `on_chunk` only when the callable
+    accepts them (so lightweight test fakes keep working unchanged)."""
     kwargs: Dict[str, object] = {}
     if max_tokens is not None:
         kwargs["max_tokens"] = max_tokens
-    if think is not None:
+    if think is not None or on_chunk is not None:
         try:
             params = inspect.signature(generate).parameters
-            accepts_think = "think" in params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-            )
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            if think is not None and ("think" in params or has_var_kw):
+                kwargs["think"] = think
+            if on_chunk is not None and ("on_chunk" in params or has_var_kw):
+                kwargs["on_chunk"] = on_chunk
         except (TypeError, ValueError):
-            accepts_think = False
-        if accepts_think:
-            kwargs["think"] = think
+            pass
     return generate(prompt, **kwargs)
 
 
@@ -318,12 +418,17 @@ def _apply_rank(items: List, rank: List[int], keep: int) -> List:
 
 
 def is_general_law(d: Dict) -> bool:
-    """BLHS general part (Điều 1-107), BLTTHS, THAHS, or TGTG articles."""
+    """BLHS general part (Điều 1-107), procedural/execution/administrative/valuation/
+    crime-report statutes, and BLDS Chương XX (Điều 584-608: non-contractual damages)."""
     code = d.get("bo_luat", "BLHS")
-    if code in ("BLTTHS", "THAHS", "TGTG"):
+    if code in ("BLTTHS", "THAHS", "TGTG", "XLVPHC", "ND282", "ND250", "TTLT01"):
         return True
     entry = str(d.get("entry", ""))
-    return code == "BLHS" and entry.isdigit() and int(entry) <= 107
+    if code == "BLHS":
+        return entry.isdigit() and int(entry) <= 107
+    if code == "BLDS":
+        return entry.isdigit() and 584 <= int(entry) <= 608
+    return False
 
 
 _VI_TONE_FIX = str.maketrans("", "")
@@ -562,22 +667,44 @@ def retrieve_candidates(
         routes["qua_cum"] = laws_of_cases(g, cluster_cases(g, query_vec, cfg["n_clusters"], cfg["top_k_cases"]))
 
     guess_text = f"{question}\nDiễn đạt pháp lý: {rewrite}" if rewrite else question
-    routes["llm_doan_toi"], crime_hits = llm_crime_laws(g, guess_text, generate, embed, cfg["crime_nodes_per_guess"])
     question_vec = embed(rewrite or question)
-    routes["van_ban_luat"] = [n for n, _ in g.search(question_vec, "Law", top_k=cfg["top_k_laws_text"])]
-    routes["huong_dan"] = guidance_laws(g, question_vec, embed, cfg["top_k_guidance"])
+    workers = max(1, int(cfg.get("parallel_workers", 1)))
     issue_hits: List[Dict] = []
-    if cfg["general_slots"]:
-        routes["van_de_phap_ly"], issue_hits = llm_issue_laws(
-            g, question, generate, embed, cfg["laws_per_issue"], cfg["max_issues"], rewrite, question_vec
-        )
-        if len(routes["van_de_phap_ly"]) < cfg["general_slots"]:
-            fallback_gen = search_general_titles(
-                g, f"{question} {rewrite}".strip(), question_vec, embed, cfg["general_slots"]
+
+    if workers > 1 and cfg["general_slots"]:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_crime = pool.submit(llm_crime_laws, g, guess_text, generate, embed, cfg["crime_nodes_per_guess"])
+            f_issue = pool.submit(
+                llm_issue_laws, g, question, generate, embed, cfg["laws_per_issue"], cfg["max_issues"], rewrite, question_vec
             )
-            for n in fallback_gen:
-                if n not in routes["van_de_phap_ly"]:
-                    routes["van_de_phap_ly"].append(n)
+            routes["van_ban_luat"] = [n for n, _ in g.search(question_vec, "Law", top_k=cfg["top_k_laws_text"])]
+            routes["huong_dan"] = guidance_laws(g, question_vec, embed, cfg["top_k_guidance"])
+            routes["llm_doan_toi"], crime_hits = f_crime.result()
+            routes["van_de_phap_ly"], issue_hits = f_issue.result()
+    else:
+        routes["llm_doan_toi"], crime_hits = llm_crime_laws(g, guess_text, generate, embed, cfg["crime_nodes_per_guess"])
+        routes["van_ban_luat"] = [n for n, _ in g.search(question_vec, "Law", top_k=cfg["top_k_laws_text"])]
+        routes["huong_dan"] = guidance_laws(g, question_vec, embed, cfg["top_k_guidance"])
+        if cfg["general_slots"]:
+            routes["van_de_phap_ly"], issue_hits = llm_issue_laws(
+                g, question, generate, embed, cfg["laws_per_issue"], cfg["max_issues"], rewrite, question_vec
+            )
+
+    if cfg["general_slots"] and len(routes.get("van_de_phap_ly", [])) < cfg["general_slots"]:
+        fallback_gen = search_general_titles(
+            g, f"{question} {rewrite}".strip(), question_vec, embed, cfg["general_slots"]
+        )
+        routes.setdefault("van_de_phap_ly", [])
+        for n in fallback_gen:
+            if n not in routes["van_de_phap_ly"]:
+                routes["van_de_phap_ly"].append(n)
+
+    allowed = {str(c).upper() for c in (cfg.get("allowed_codes") or []) if str(c).strip()}
+    if allowed:
+        for r_key in list(routes.keys()):
+            filtered = [n for n in routes[r_key] if str(g.node(n).get("bo_luat", "BLHS")).upper() in allowed]
+            if filtered:
+                routes[r_key] = filtered
 
     order = ["llm_doan_toi", "huong_dan", "van_ban_luat", "an_tuong_tu", "truc_tiep", "qua_cum"]
     candidates: List[str] = []
@@ -596,8 +723,45 @@ def retrieve_candidates(
     }
 
 
+def batch_screen_candidates(
+    g: HierarGraph, law_nodes: List[str], question: str, generate: Generate
+) -> Dict[str, Dict]:
+    """Screen all candidate articles in ONE fast LLM call (used by web_fast for ~5-7s SLA).
+    Comparing candidates side-by-side also improves general-part recall (e.g. BLHS Điều 70 vs 60)."""
+    if not law_nodes:
+        return {}
+    lines = []
+    for i, n in enumerate(law_nodes, 1):
+        d = g.node(n)
+        snippet = str(d.get("description") or "").replace("\n", " ")[:240]
+        lines.append(f"{i}. [{law_label(g, n)}] {snippet}")
+    prompt = (
+        "Bạn là chuyên gia pháp lý Việt Nam. Xem câu hỏi và danh sách điều luật ứng viên bên dưới, "
+        "chọn true cho những điều luật TRỰC TIẾP giúp trả lời câu hỏi, false cho điều không liên quan.\n\n"
+        f"Câu hỏi: {question}\n\n"
+        "Danh sách điều luật:\n" + "\n".join(lines) + "\n\n"
+        'Chỉ trả lời đúng 1 JSON dạng {"1": true, "2": false, ...} (không giải thích thêm):'
+    )
+    raw = generate(prompt, max_tokens=128)
+    first, last = raw.find("{"), raw.rfind("}")
+    parsed: Dict[str, object] = {}
+    if first != -1 and last >= first:
+        try:
+            obj = json.loads(raw[first : last + 1])
+            if isinstance(obj, dict):
+                parsed = obj
+        except json.JSONDecodeError:
+            parsed = {}
+    out: Dict[str, Dict] = {}
+    for i, n in enumerate(law_nodes, 1):
+        val = parsed.get(str(i))
+        ap = bool(val) if isinstance(val, bool) else (str(val).strip().lower() == "true")
+        out[n] = {"cach": "don_gian", "ap_dung": ap}
+    return out
+
+
 def judge_candidate(g: HierarGraph, law_node: str, question: str, generate: Generate, mode: str,
-                    chua_ro: bool = False) -> Dict:
+                    chua_ro: bool = False, fast: bool = False) -> Dict:
     """ap_dung plus, for articles with judge_dep, the elements answered true
     ("dung") and false ("sai") and how many were not stated ("so_chua_ro")."""
     d = g.node(law_node)
@@ -607,12 +771,13 @@ def judge_candidate(g: HierarGraph, law_node: str, question: str, generate: Gene
         "judge_dep": d.get("judge_dep") or [],
         "related_laws": d.get("related_laws") or [],
     }
-    if law["judge_dep"]:
+    if law["judge_dep"] and not fast:
         out = judge_law(generate, question, law, mode, QA_JUDGE_ELEMENTS_PROMPT) if chua_ro else \
             judge_law(generate, question, law, mode)
         return {"cach": "judge_law", "ap_dung": out["ap_dung"], "so_dung": len(out["dung"]), "so_sai": len(out["sai"]),
                 "so_chua_ro": len(out["khong_ro"]), "dung": out["dung"], "sai": out["sai"]}
-    answer = generate(JUDGE_LAW_SIMPLE_PROMPT.format(law=d["description"], case=question), max_tokens=16)
+    desc_slice = d["description"][:1500] if fast else d["description"]
+    answer = generate(JUDGE_LAW_SIMPLE_PROMPT.format(law=desc_slice, case=question), max_tokens=16)
     return {"cach": "don_gian", "ap_dung": parse_bool(answer) is True}
 
 
@@ -779,6 +944,8 @@ def _parse_ref_year_month(cfg: Dict) -> Tuple[int, int]:
 def answer_question(
     g: HierarGraph, question: str, generate: Generate, embed: Embed, cfg: Optional[Dict] = None,
     progress: Optional[Callable[[str, Dict], None]] = None,
+    on_token: Optional[Callable[[str], None]] = None,
+    on_token_reset: Optional[Callable[[], None]] = None,
 ) -> Dict:
     """progress(step, info), if given, is told when each step finishes (for
     the UI): "dien_dat_lai", "tim_dieu", "tham_dinh" once per candidate,
@@ -799,10 +966,32 @@ def answer_question(
     retrieval = retrieve_candidates(g, question, query_vec, generate, embed, cfg, description, rewrite)
     report("tim_dieu", {"ung_vien": [law_label(g, n) for n in retrieval["ung_vien"]]})
     judgments = {}
-    for i, n in enumerate(retrieval["ung_vien"], 1):
-        judgments[n] = judge_candidate(g, n, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"])
-        report("tham_dinh", {"xong": i, "tong": len(retrieval["ung_vien"]), "dieu": law_label(g, n),
-                             "ap_dung": judgments[n]["ap_dung"]})
+    workers = max(1, int(cfg.get("parallel_workers", 1)))
+    judge_fast = bool(cfg.get("judge_fast", False))
+    ung_vien = retrieval["ung_vien"]
+    if judge_fast and len(ung_vien) > 1:
+        judgments.update(batch_screen_candidates(g, ung_vien, question, generate))
+        for i, n in enumerate(ung_vien, 1):
+            report("tham_dinh", {"xong": i, "tong": len(ung_vien), "dieu": law_label(g, n),
+                                 "ap_dung": judgments[n]["ap_dung"]})
+    elif workers > 1 and len(ung_vien) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(ung_vien))) as pool:
+            fmap = {
+                pool.submit(judge_candidate, g, n, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"], judge_fast): n
+                for n in ung_vien
+            }
+            done_n = 0
+            for fut in as_completed(fmap):
+                n = fmap[fut]
+                judgments[n] = fut.result()
+                done_n += 1
+                report("tham_dinh", {"xong": done_n, "tong": len(ung_vien), "dieu": law_label(g, n),
+                                     "ap_dung": judgments[n]["ap_dung"]})
+    else:
+        for i, n in enumerate(ung_vien, 1):
+            judgments[n] = judge_candidate(g, n, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"], judge_fast)
+            report("tham_dinh", {"xong": i, "tong": len(ung_vien), "dieu": law_label(g, n),
+                                 "ap_dung": judgments[n]["ap_dung"]})
     used, fallback = select_articles_for_answer(retrieval["ung_vien"], judgments, cfg)
     if cfg["xep_theo_do_chac"]:
         used = order_by_confidence(used, judgments, retrieval["tuyen"])
@@ -824,9 +1013,21 @@ def answer_question(
             max_added=int(cfg.get("hop2_max_added", 4)),
             law_label_fn=law_label,
         )
+        to_judge = [nid for nid in hop2_trace["added"] if nid not in judgments]
+        if judge_fast and to_judge:
+            judgments.update({nid: {"cach": "don_gian", "ap_dung": True} for nid in to_judge})
+        elif workers > 1 and len(to_judge) > 1:
+            with ThreadPoolExecutor(max_workers=min(workers, len(to_judge))) as pool:
+                fmap = {
+                    pool.submit(judge_candidate, g, nid, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"], judge_fast): nid
+                    for nid in to_judge
+                }
+                for fut in as_completed(fmap):
+                    judgments[fmap[fut]] = fut.result()
+        else:
+            for nid in to_judge:
+                judgments[nid] = judge_candidate(g, nid, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"], judge_fast)
         for nid in hop2_trace["added"]:
-            if nid not in judgments:
-                judgments[nid] = judge_candidate(g, nid, question, generate, cfg["judge_mode"], cfg["judge_chua_ro"])
             if nid not in used:
                 used.append(nid)
         hop2_trace = {
@@ -861,7 +1062,7 @@ def answer_question(
 
     use_think = bool(cfg.get("answer_think", False))
     ans_tokens = cfg["answer_think_max_tokens"] if use_think else cfg["answer_max_tokens"]
-    if cfg.get("use_irac_syllogism") and not use_think:
+    if cfg.get("use_irac_syllogism") and not use_think and not cfg.get("judge_fast"):
         ans_tokens = max(ans_tokens, 2304)
 
     # ---- Module 4A: Tier-1 Deterministic Legal Guard ----
@@ -879,6 +1080,8 @@ def answer_question(
         shown_laws=shown,
         verify_citations=bool(cfg.get("tu_sua_loi_trich_dan", False)),
         extra_issues_fn=extra_issues_fn,
+        on_token=on_token,
+        on_token_reset=on_token_reset,
     )
 
     # ---- Module 4B: Tier-2 Conditional Factored CoVe Critic (ACL 2024) ----
@@ -886,14 +1089,26 @@ def answer_question(
     if cfg.get("use_cove_verifier") and answer is not None:
         t1_after = deterministic_legal_issues(question, answer, shown, symbolic_brief) if cfg.get("use_legal_verifier") else []
         report("cove", {"status": "running", "tier1_count": len(t1_after)})
-        cove_trace = run_factored_cove(
-            question, answer, shown, generate, symbolic_brief=symbolic_brief, tier1_issues=t1_after
-        )
+        if cfg.get("cove_only_on_flags") and not t1_after:
+            cove_trace = {"triggered": False, "revised": False, "reasons": [], "questions": [], "extra_issues": []}
+        else:
+            cove_trace = run_factored_cove(
+                question, answer, shown, generate, symbolic_brief=symbolic_brief, tier1_issues=t1_after
+            )
         cove_issues = list(t1_after) + [x for x in cove_trace.get("extra_issues", []) if x not in t1_after]
         if cove_issues:
             bullet_list = "\n".join(f"- {it}" for it in cove_issues)
             fix_prompt = prompt + QA_ANSWER_FIX_NOTE.format(issues=bullet_list)
-            raw_rev = _call_generate(generate, fix_prompt, max_tokens=ans_tokens, think=True if use_think else None)
+            if on_token_reset is not None:
+                on_token_reset()
+            rev_streamer = _JsonStringFieldStreamer(on_token) if on_token is not None else None
+            raw_rev = _call_generate(
+                generate,
+                fix_prompt,
+                max_tokens=ans_tokens,
+                think=True if use_think else None,
+                on_chunk=rev_streamer.feed if rev_streamer is not None else None,
+            )
             ans_rev = parse_answer(raw_rev)
             if ans_rev is not None:
                 t1_rev = deterministic_legal_issues(question, ans_rev, shown, symbolic_brief)
@@ -953,6 +1168,8 @@ def answer_with_retry(
     shown_laws: Optional[Dict[str, str]] = None,
     verify_citations: bool = False,
     extra_issues_fn: Optional[Callable[[Optional[Dict]], List[str]]] = None,
+    on_token: Optional[Callable[[str], None]] = None,
+    on_token_reset: Optional[Callable[[], None]] = None,
 ):
     """(raw, parsed answer, retried). Retries once if the answer is too short,
     unparseable, or (when verify_citations=True / extra_issues_fn is set) has
@@ -964,7 +1181,14 @@ def answer_with_retry(
             return answer_issues(ans, shown_laws)
         return []
 
-    raw = _call_generate(generate, prompt, max_tokens=max_tokens, think=think)
+    streamer1 = _JsonStringFieldStreamer(on_token) if on_token is not None else None
+    raw = _call_generate(
+        generate,
+        prompt,
+        max_tokens=max_tokens,
+        think=think,
+        on_chunk=streamer1.feed if streamer1 is not None else None,
+    )
     answer = parse_answer(raw)
     n = len((answer or {}).get("cau_tra_loi", "").split())
     too_short = bool(min_words and n < min_words)
@@ -981,7 +1205,16 @@ def answer_with_retry(
     if not notes:
         notes.append(QA_ANSWER_FIX_NOTE.format(issues="- Đầu ra không đúng định dạng JSON hợp lệ."))
 
-    raw2 = _call_generate(generate, prompt + "".join(notes), max_tokens=max_tokens, think=think)
+    if on_token_reset is not None:
+        on_token_reset()
+    streamer2 = _JsonStringFieldStreamer(on_token) if on_token is not None else None
+    raw2 = _call_generate(
+        generate,
+        prompt + "".join(notes),
+        max_tokens=max_tokens,
+        think=think,
+        on_chunk=streamer2.feed if streamer2 is not None else None,
+    )
     answer2 = parse_answer(raw2)
     if answer2 is None:
         return raw, answer, True

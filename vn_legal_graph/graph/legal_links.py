@@ -26,16 +26,19 @@ LEGAL_DEP = "LEGAL_DEP"
 _CODE_PATTERNS: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"bộ\s+luật\s+tố\s+tụng\s+hình\s+sự|\bbltths\b", re.I), "BLTTHS"),
     (re.compile(r"bộ\s+luật\s+hình\s+sự|\bblhs\b", re.I), "BLHS"),
+    (re.compile(r"bộ\s+luật\s+dân\s+sự|\bblds\b", re.I), "BLDS"),
     (re.compile(r"luật\s+thi\s+hành\s+tạm\s+giữ[,\s]+tạm\s+giam|\btgtg\b", re.I), "TGTG"),
     (re.compile(r"luật\s+thi\s+hành\s+án\s+hình\s+sự|\bthahs\b", re.I), "THAHS"),
     (re.compile(r"luật\s+xử\s+lý\s+vi\s+phạm\s+hành\s+chính|\bxlvphc\b", re.I), "XLVPHC"),
     (re.compile(r"nghị\s+định\s+(?:số\s+)?282(?:/2025/nđ-cp)?", re.I), "ND282"),
+    (re.compile(r"nghị\s+định\s+(?:số\s+)?250(?:/2025/nđ-cp)?", re.I), "ND250"),
+    (re.compile(r"thông\s+tư\s+liên\s+tịch\s+(?:số\s+)?01(?:/2017/ttlt[^\s,;\.]*)?|\bttlt01\b", re.I), "TTLT01"),
 )
 
-# Phrases that explicitly refer to another unrelated code (Civil Code, Labor Code, etc.)
+# Phrases that explicitly refer to another unrelated code (Civil Procedure, Labor Code, etc.)
 # so we do not falsely resolve them into own_code.
 _OTHER_CODE_RE = re.compile(
-    r"bộ\s+luật\s+dân\s+sự|bộ\s+luật\s+tố\s+tụng\s+dân\s+sự|bộ\s+luật\s+lao\s+động|"
+    r"bộ\s+luật\s+tố\s+tụng\s+dân\s+sự|bộ\s+luật\s+lao\s+động|"
     r"luật\s+hôn\s+nhân|luật\s+đất\s+đai|luật\s+doanh\s+nghiệp|luật\s+giao\s+thông|"
     r"luật\s+tố\s+cáo|luật\s+khiếu\s+nại|luật\s+trợ\s+giúp|luật\s+công\s+an|"
     r"luật\s+tổ\s+chức|luật\s+quân\s+nhân|hiến\s+pháp",
@@ -81,11 +84,14 @@ _STAR_DEPS: Tuple[Tuple[str, Tuple[str, str], Sequence[Tuple[str, str]]], ...] =
         ("BLTTHS", "369"),
         [("BLHS", "70"), ("BLHS", "71"), ("BLHS", "72"), ("BLHS", "73")],
     ),
-    # Crime report handling & deadlines
+    # Crime report handling & deadlines (BLTTHS 145-148 <-> TTLT 01/2017)
     (
         "report_handling",
         ("BLTTHS", "147"),
-        [("BLTTHS", "145"), ("BLTTHS", "146"), ("BLTTHS", "148"), ("BLTTHS", "157"), ("BLTTHS", "158")],
+        [
+            ("BLTTHS", "145"), ("BLTTHS", "146"), ("BLTTHS", "148"), ("BLTTHS", "157"), ("BLTTHS", "158"),
+            ("TTLT01", "5"), ("TTLT01", "7"), ("TTLT01", "8"), ("TTLT01", "9"), ("TTLT01", "11"), ("TTLT01", "14"), ("TTLT01", "16"),
+        ],
     ),
     # Appeal deadlines & late appeal
     (
@@ -99,11 +105,23 @@ _STAR_DEPS: Tuple[Tuple[str, Tuple[str, str], Sequence[Tuple[str, str]]], ...] =
         ("BLTTHS", "119"),
         [("TGTG", "22"), ("TGTG", "24"), ("TGTG", "27"), ("BLTTHS", "120")],
     ),
-    # Asset return, confiscation, and compensation
+    # Asset return, confiscation, and non-contractual civil compensation (BLHS 48 <-> BLDS Chương XX)
     (
         "asset_compensation",
         ("BLHS", "48"),
-        [("BLHS", "47"), ("BLTTHS", "106"), ("BLTTHS", "30")],
+        [
+            ("BLHS", "47"), ("BLTTHS", "106"), ("BLTTHS", "30"),
+            ("BLDS", "584"), ("BLDS", "585"), ("BLDS", "589"), ("BLDS", "590"), ("BLDS", "591"), ("BLDS", "592"),
+        ],
+    ),
+    # Asset valuation in criminal proceedings (BLTTHS 215 <-> NĐ 250/2025/NĐ-CP)
+    (
+        "asset_valuation",
+        ("BLTTHS", "215"),
+        [
+            ("BLTTHS", "216"), ("BLTTHS", "217"), ("BLTTHS", "218"),
+            ("ND250", "4"), ("ND250", "7"), ("ND250", "18"), ("ND250", "20"), ("ND250", "23"), ("ND250", "26"),
+        ],
     ),
 )
 

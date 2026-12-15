@@ -39,3 +39,8 @@ def test_so_hieu_from_text_or_file_name():
     assert so_hieu_of("x.docx", ["Số: 04/2025/NQ-HĐTP"], []) == "04/2025/NQ-HĐTP"
     assert so_hieu_of("data/raw/guidance/06_2019_NQ-HDTP.docx", ["NGHỊ QUYẾT"], []) == "06/2019/NQ-HĐTP"
     assert so_hieu_of("data/raw/guidance/02_VBHN-TANDTC_2022.docx", [], []) == "02/VBHN-TANDTC"
+
+
+def test_article_refs_supports_blds():
+    assert article_refs("Về căn cứ phát sinh trách nhiệm bồi thường thiệt hại quy định tại Điều 584 của Bộ luật Dân sự") == ["BLDS:584"]
+    assert article_refs("thiệt hại theo Điều 590 và Điều 591 Bộ luật Dân sự") == ["BLDS:590", "BLDS:591"]

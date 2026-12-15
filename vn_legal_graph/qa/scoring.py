@@ -16,6 +16,10 @@ LAW_ALIASES = {
     "bộ luật hình sự": "BLHS",
     "bltths": "BLTTHS",
     "bộ luật tố tụng hình sự": "BLTTHS",
+    "blds": "BLDS",
+    "bộ luật dân sự": "BLDS",
+    "bộ luật dân sự 2015": "BLDS",
+    "bộ luật dân sự năm 2015": "BLDS",
     "thahs": "THAHS",
     "luật thi hành án hình sự": "THAHS",
     "tgtg": "TGTG",
@@ -24,6 +28,11 @@ LAW_ALIASES = {
     "luật xử lý vi phạm hành chính": "XLVPHC",
     "nd282": "ND282",
     "nghị định 282/2025/nđ-cp": "ND282",
+    "nd250": "ND250",
+    "nghị định 250/2025/nđ-cp": "ND250",
+    "ttlt01": "TTLT01",
+    "thông tư liên tịch 01/2017/ttlt": "TTLT01",
+    "thông tư liên tịch 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "TTLT01",
 }
 
 

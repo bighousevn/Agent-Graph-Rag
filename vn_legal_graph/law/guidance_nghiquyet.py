@@ -26,13 +26,27 @@ SKIP_TITLES = ("phạm vi điều chỉnh", "đối tượng áp dụng", "hiệ
 REF_RE = re.compile(r"[Đđ]iều\s+(\d+[a-zđ]?)\b")
 # What an "Điều N" belongs to: the first of these after it.
 OWNER_RE = re.compile(
-    r"(Bộ luật Tố tụng hình sự|BLTTHS|Bộ luật Hình sự|BLHS|Nghị quyết|Luật\s+(?:số|sửa đổi|Tổ chức|Thi hành|Xử lý|Tư pháp|Phòng)|Nghị định|Thông tư)",
+    r"(Bộ luật Tố tụng hình sự|BLTTHS|Bộ luật Hình sự|BLHS|Bộ luật Dân sự|BLDS|Nghị quyết|Luật\s+(?:số|sửa đổi|Tổ chức|Thi hành|Xử lý|Tư pháp|Phòng)|Nghị định|Thông tư)",
     re.IGNORECASE,
 )
-OWNER_CODE = {"bộ luật tố tụng hình sự": "BLTTHS", "bltths": "BLTTHS", "bộ luật hình sự": "BLHS", "blhs": "BLHS"}
+OWNER_CODE = {
+    "bộ luật tố tụng hình sự": "BLTTHS",
+    "bltths": "BLTTHS",
+    "bộ luật hình sự": "BLHS",
+    "blhs": "BLHS",
+    "bộ luật dân sự": "BLDS",
+    "blds": "BLDS",
+}
 # Resolutions whose units name no BLHS article (03/2025 cites only Điều 4 of
 # Luật 86/2025): attach them to the article they are about.
 DEFAULT_LAWS = {"03/2025/NQ-HĐTP": ["BLHS:40"]}
+# Specific resolution articles whose text discusses corruption/asset-handling rules
+# without naming a specific "Điều N Bộ luật Hình sự" inside the clause.
+ARTICLE_DEFAULT_LAWS = {
+    ("03/2020/NQ-HĐTP", "9"): ["BLHS:353", "BLHS:354", "BLHS:355", "BLHS:356"],
+    ("03/2020/NQ-HĐTP", "10"): ["BLHS:352", "BLHS:353", "BLHS:354", "BLHS:355", "BLHS:356", "BLHS:357", "BLHS:360"],
+    ("03/2020/NQ-HĐTP", "11"): ["BLHS:47", "BLHS:48", "BLHS:353", "BLHS:354", "BLTTHS:106"],
+}
 SO_HIEU_FILE_RE = [
     (re.compile(r"(\d+)_(\d{4})_NQ-HDTP"), "{0}/{1}/NQ-HĐTP"),
     (re.compile(r"(\d+)_VBHN-TANDTC_(\d{4})"), "{0}/VBHN-TANDTC"),
@@ -115,7 +129,7 @@ def links_from_resolution(path: str) -> List[Dict]:
     title_refs = article_refs(title) or DEFAULT_LAWS.get(so_hieu, [])
     links = []
     for u in units:
-        refs = article_refs(u["text"]) or title_refs
+        refs = article_refs(u["text"]) or ARTICLE_DEFAULT_LAWS.get((so_hieu, u["dieu"]), []) or title_refs
         if not refs:
             continue
         where = f"Điều {u['dieu']}" + (f" khoản {u['khoan']}" if u["khoan"] else "")

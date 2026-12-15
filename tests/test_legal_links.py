@@ -34,13 +34,16 @@ def _mini_graph() -> HierarGraph:
 
 def test_extract_statute_references_same_and_cross_code():
     refs = extract_statute_references(
-        "Điều 71. Xóa án tích\nÁp dụng theo Điều 70 của Bộ luật này và Điều 369 Bộ luật Tố tụng hình sự, không theo Điều 10 Bộ luật Dân sự.",
+        "Điều 71. Xóa án tích\nÁp dụng theo Điều 70 của Bộ luật này, Điều 369 Bộ luật Tố tụng hình sự, Điều 584 Bộ luật Dân sự, Điều 18 Nghị định 250/2025/NĐ-CP và Điều 11 Thông tư liên tịch 01/2017/TTLT-BCA-BQP-BTC-BNN&PTNT-VKSNDTC, không theo Điều 10 Bộ luật Tố tụng dân sự.",
         own_code="BLHS",
         own_article="71",
     )
     assert ("BLHS", "70") in refs
     assert ("BLTTHS", "369") in refs
-    # Civil Code reference must be ignored
+    assert ("BLDS", "584") in refs
+    assert ("ND250", "18") in refs
+    assert ("TTLT01", "11") in refs
+    # Civil Procedure Code reference must not be resolved into BLHS
     assert ("BLHS", "10") not in refs
 
 
