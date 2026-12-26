@@ -11,6 +11,8 @@ import re
 import unicodedata
 from typing import Dict, List, Optional, Sequence
 
+from .batch import strip_statute_qualifiers
+
 LAW_ALIASES = {
     "blhs": "BLHS",
     "bộ luật hình sự": "BLHS",
@@ -33,6 +35,7 @@ LAW_ALIASES = {
     "ttlt01": "TTLT01",
     "thông tư liên tịch 01/2017/ttlt": "TTLT01",
     "thông tư liên tịch 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "TTLT01",
+    "thông tư liên tịch số 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "TTLT01",
 }
 
 
@@ -53,8 +56,12 @@ SCORED_CODES = ("BLHS", "BLTTHS")
 
 
 def norm_law(name: str) -> str:
-    key = (name or "").strip().lower()
-    return LAW_ALIASES.get(key, name.strip().upper() if name else "")
+    raw = " ".join(unicodedata.normalize("NFC", str(name or "")).split())
+    key = raw.lower()
+    if key in LAW_ALIASES:
+        return LAW_ALIASES[key]
+    stripped = strip_statute_qualifiers(raw)
+    return LAW_ALIASES.get(stripped, raw.upper() if raw else "")
 
 
 def norm_citation(c: Dict) -> Dict[str, str]:

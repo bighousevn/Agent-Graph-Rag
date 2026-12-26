@@ -79,7 +79,7 @@ def test_full_reasoning_preset_fixes_boundary_math_with_cove():
         "Tòa tuyên án 15 tháng tù mà chồng e giam đc 5 tháng rồi có đc xét giảm không ạ?",
         fake_llm,
         _fake_embed,
-        cfg=REASONING_PRESETS["full"],
+        cfg={**REASONING_PRESETS["full"], "dev_rules": True},  # tests the development rules themselves
     )
     assert out["hoi_lai_vi_ngan"] is True
     assert "đã đạt điều kiện" in out["tra_loi"]["cau_tra_loi"].lower()

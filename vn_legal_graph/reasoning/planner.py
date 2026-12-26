@@ -16,6 +16,8 @@ import numpy as np
 
 from ..graph.graph_db import HierarGraph
 from ..graph.legal_links import (
+    LEGAL_DEP,
+    REFERS_TO,
     expand_law_deps,
     lookup_article,
     ppr_expand,
@@ -57,6 +59,41 @@ Chỉ trả lời đúng 1 JSON (không giải thích ngoài JSON):
   Mẫu: {{"du_can_cu": false, "van_de_thieu": ["..."], "tool_calls": [...]}}"""
 
 
+# Without the 106-question development hints (qa.pipeline DEFAULTS["dev_rules"]
+# False): the codes in the corpus by name only. The article hints in
+# COVERAGE_CRITIC_PROMPT (Đ155 khởi tố theo yêu cầu, Đ147 thời hạn tố giác,
+# Đ333/335 kháng cáo, TGTG Đ22/24, Đ63 giảm án, Đ69-73 xóa án tích ...) point at
+# the articles those questions needed.
+COVERAGE_CRITIC_PROMPT_GENERIC = """Bạn là bộ kiểm tra độ phủ căn cứ pháp lý (Coverage Critic) cho hệ thống LegalGraphRAG Việt Nam.
+Nhiệm vụ: xem câu hỏi và danh sách điều luật hiện có; xác định có vấn đề pháp lý quan trọng nào trong câu hỏi CHƯA có điều luật tương ứng không.
+
+Các văn bản có trong kho dữ liệu:
+- BLHS (Bộ luật Hình sự)
+- BLTTHS (Bộ luật Tố tụng hình sự)
+- BLDS (Bộ luật Dân sự)
+- TGTG (Luật Thi hành tạm giữ, tạm giam)
+- THAHS (Luật Thi hành án hình sự)
+- XLVPHC (Luật Xử lý vi phạm hành chính)
+- ND282 (Nghị định 282/2025/NĐ-CP quy định xử phạt vi phạm hành chính)
+- ND250 (Nghị định 250/2025/NĐ-CP về định giá tài sản trong tố tụng hình sự)
+- TTLT01 (Thông tư liên tịch 01/2017/TTLT về tiếp nhận, giải quyết nguồn tin về tội phạm)
+{actor_section}
+Câu hỏi:
+{question}
+
+Các điều luật hiện đã chọn:
+{current_laws}
+
+Chỉ trả lời đúng 1 JSON (không giải thích ngoài JSON):
+- Nếu đã đủ điều luật để trả lời chính xác mọi ý trong câu hỏi:
+  {{"du_can_cu": true, "van_de_thieu": [], "tool_calls": []}}
+- Nếu CÒN THIẾU điều luật then chốt, đề xuất tối đa {max_tool_calls} lệnh gọi công cụ trong các loại (nếu không chắc số điều, dùng `search_in_code` với cụm từ pháp lý tiếng Việt thay vì đoán số điều):
+  1. {{"tool": "lookup_article", "bo_luat": "BLHS|BLTTHS|BLDS|TGTG|THAHS|XLVPHC|ND282|ND250|TTLT01", "dieu": "<số điều>"}}
+  2. {{"tool": "search_in_code", "bo_luat": "BLHS|BLTTHS|BLDS|TGTG|THAHS|XLVPHC|ND282|ND250|TTLT01", "query": "<cụm từ pháp lý ngắn>"}}
+  3. {{"tool": "expand_law_deps"}}
+  Mẫu: {{"du_can_cu": false, "van_de_thieu": ["..."], "tool_calls": [...]}}"""
+
+
 def parse_critic_json(text: str) -> Optional[Dict]:
     first, last = text.find("{"), text.rfind("}")
     if first == -1 or last < first:
@@ -74,6 +111,7 @@ def execute_graph_tool(
     seed_laws: Sequence[str],
     embed: Embed,
     query_vec: Optional[np.ndarray],
+    relations: Sequence[str] = (LEGAL_DEP, REFERS_TO),
 ) -> List[str]:
     """Execute one bounded Graph Tool call from the Coverage Critic."""
     tool = str(call.get("tool", "")).strip().lower()
@@ -92,7 +130,7 @@ def execute_graph_tool(
             return search_in_code(g, code, vec, top_k=2)
         return []
     if tool == "expand_law_deps":
-        return expand_law_deps(g, seed_laws, max_out=3, query_vec=query_vec)
+        return expand_law_deps(g, seed_laws, max_out=3, query_vec=query_vec, relations=tuple(relations))
     return []
 
 
@@ -111,6 +149,7 @@ def run_adaptive_hop2(
     law_label_fn: Optional[Callable[[HierarGraph, str], str]] = None,
     actor_summary: str = "",
     max_tool_calls: int = 2,
+    dev_rules: bool = True,
 ) -> Dict:
     """Perform bounded 2nd-hop graph exploration (max 1 round).
 
@@ -119,7 +158,13 @@ def run_adaptive_hop2(
     2. Optional 1-call PoG/Self-RAG LLM Coverage Critic emitting Graph Tool calls.
 
     Returns ``{"added": [node_ids], "reasons": [...], "tool_calls": [...], "critic": ...}``.
+
+    dev_rules=False: PPR and expand_law_deps walk only REFERS_TO (cross-references
+    parsed from the statute text); the curated LEGAL_DEP edges, written after
+    the errors on the 106 development questions, are not used, and the critic
+    gets COVERAGE_CRITIC_PROMPT_GENERIC.
     """
+    relations = (REFERS_TO, LEGAL_DEP) if dev_rules else (REFERS_TO,)
     del all_candidates  # kept in signature for backwards compatibility
     current_set = set(current_laws)
     added: List[str] = []
@@ -133,7 +178,7 @@ def run_adaptive_hop2(
 
     # 1. HippoRAG-style PPR expansion on Law->Law edges
     if use_ppr and current_laws and len(added) < max_added:
-        ppr_hits = ppr_expand(g, list(current_laws), top_k=2, query_vec=query_vec)
+        ppr_hits = ppr_expand(g, list(current_laws), top_k=2, query_vec=query_vec, relations=relations)
         for nid, score in ppr_hits:
             _add(nid, f"PPR liên kết luật (score={score:.3f})")
 
@@ -147,13 +192,13 @@ def run_adaptive_hop2(
             title = str(d.get("title") or d.get("description", "").split("\n", 1)[0])[:100]
             cur_lines.append(f"- {label_fn(g, n)}: {title}")
         actor_section = f"\n{actor_summary.strip()}\n" if actor_summary and actor_summary.strip() else ""
-        prompt = COVERAGE_CRITIC_PROMPT.format(
+        prompt = (COVERAGE_CRITIC_PROMPT if dev_rules else COVERAGE_CRITIC_PROMPT_GENERIC).format(
             question=question,
             current_laws="\n".join(cur_lines) or "(chưa có điều nào)",
             actor_section=actor_section,
             max_tool_calls=max(1, int(max_tool_calls)),
         )
-        raw = generate(prompt, max_tokens=512)
+        raw = generate(prompt, max_tokens=768)
         parsed = parse_critic_json(raw)
         critic_out = parsed
         if parsed and not parsed.get("du_can_cu", True):
@@ -161,7 +206,7 @@ def run_adaptive_hop2(
             for call in (parsed.get("tool_calls") or [])[: max(1, int(max_tool_calls))]:
                 if not isinstance(call, dict):
                     continue
-                found = execute_graph_tool(g, call, current_laws, embed, query_vec)
+                found = execute_graph_tool(g, call, current_laws, embed, query_vec, relations=relations)
                 executed_tools.append({"call": call, "found": found})
                 kept_for_call = 0
                 for nid in found:

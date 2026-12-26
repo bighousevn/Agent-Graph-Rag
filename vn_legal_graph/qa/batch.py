@@ -7,10 +7,15 @@ from __future__ import annotations
 
 import csv
 import re
+import unicodedata
 from typing import Dict, List, Optional, Tuple
 
 # Vietnamese phone numbers: 0xxxxxxxxx (10 digits, spaces/dots allowed between groups) or +84...
 PHONE_RE = re.compile(r"(?<![\d])(?:\+84|0)(?:[\s.-]?\d){9}(?![\d])")
+_COMMA_AMEND_RE = re.compile(r",\s*sửa\s+đổi.*$", re.I)
+_PAREN_RE = re.compile(r"\s*\([^)]*\)")
+_DECREE_SO_RE = re.compile(r"\bsố\s+(?=\d+/\d{4})", re.I)
+_STANDALONE_20XX_RE = re.compile(r"(?<![/\d])\b(?:năm\s+)?20\d{2}\b(?![/\d])", re.I)
 ALIASES = {
     "blhs": "BLHS",
     "bộ luật hình sự": "BLHS",
@@ -35,6 +40,25 @@ ALIASES = {
     "thông tư liên tịch 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "Thông tư liên tịch 01/2017/TTLT",
     "thông tư liên tịch số 01/2017/ttlt-bca-bqp-btc-bnn&ptnt-vksndtc": "Thông tư liên tịch 01/2017/TTLT",
 }
+
+
+def strip_statute_qualifiers(name: str) -> str:
+    """Normalize a Vietnamese statute name for alias lookup without mangling
+    slash-delimited decree/circular numbers (282/2025/NĐ-CP) or repealed 19xx codes."""
+    key = " ".join(unicodedata.normalize("NFC", str(name or "")).split()).lower()
+    key = _PAREN_RE.sub("", key)
+    key = _COMMA_AMEND_RE.sub("", key)
+    key = _DECREE_SO_RE.sub("", key)
+    key = _STANDALONE_20XX_RE.sub("", key)
+    return " ".join(key.split()).strip(" ,.;:")
+
+
+def normalize_statute_label(luat: str) -> str:
+    raw = " ".join(unicodedata.normalize("NFC", str(luat or "")).split())
+    key = raw.lower()
+    if key in ALIASES:
+        return ALIASES[key]
+    return ALIASES.get(strip_statute_qualifiers(raw), raw)
 
 
 def read_table(path: str) -> List[Dict]:
@@ -122,7 +146,7 @@ def question_of(row: Dict, text_col: str, title_col: Optional[str] = None) -> st
 
 
 def _cite(c: Dict) -> str:
-    code = ALIASES.get(str(c.get("luat") or "").strip().lower(), str(c.get("luat") or "").strip())
+    code = normalize_statute_label(c.get("luat") or "")
     s = f"{code} Điều {c.get('dieu', '')}"
     if c.get("khoan"):
         s += f" khoản {c['khoan']}"

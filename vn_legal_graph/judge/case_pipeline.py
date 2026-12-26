@@ -146,7 +146,7 @@ def format_guidance(g, law_nodes: List[str], query_vec, embed: Embed, chars: int
             if key not in seen:
                 seen.add(key)
                 items.append(it)
-    return pick_guidance(items, query_vec, embed, chars) if items else ""
+    return pick_guidance(items, query_vec, embed, chars, g=g) if items else ""
 
 
 def adjudicator_context(g, mode: str, law_nodes: List[str], case_nodes: List[str], query_vec, embed: Embed, cfg: Dict) -> str:

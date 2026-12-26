@@ -46,7 +46,7 @@ class LLMConfig:
     temperature: float = 0.1
     max_tokens: int = 1024
     timeout: int = 120
-    provider: str = "openai"  # "openai" | "deepseek"
+    provider: str = "openai"  # "openai" | "deepseek" | "ollama" | "vllm" (OpenAI-compatible, Qwen template switch)
     # DeepSeek only: "disabled" (default) or "enabled". Thinking mode ignores
     # temperature, and its effect on max_tokens is not documented.
     thinking: str = "disabled"

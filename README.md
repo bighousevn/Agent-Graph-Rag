@@ -2,7 +2,7 @@
 
 Áp dụng phương pháp **LegalGraphRAG** (ACL 2026, [XMUDeepLIT/LegalGraphRAG](https://github.com/XMUDeepLIT/LegalGraphRAG)) cho **Bộ luật Hình sự Việt Nam**.
 
-Giai đoạn hiện tại **chỉ xây dựng HierarGraph (3 tầng: Crime – Law – Case)**, chưa triển khai các agent Researcher/Auditor/Adjudicator của bài báo gốc. Kế hoạch đầy đủ, các quyết định thiết kế và việc tiếp theo nằm trong [`docs/HANDOFF.md`](docs/HANDOFF.md).
+Hệ thống hiện tại (12/2026) là hỏi đáp luật hình sự: tìm điều luật trên đồ thị, suy luận bằng bộ giải Z3 và trả lời kèm lộ trình suy luận. Đọc [báo cáo hệ F](docs/BAO_CAO_HE_F_2026-12-25.md) để nắm tổng quan và [`docs/HANDOFF.md`](docs/HANDOFF.md) để biết hiện trạng, việc tiếp theo. Phần "Phase 0–1" bên dưới mô tả giai đoạn xây đồ thị ban đầu.
 
 ## HierarGraph là gì
 
@@ -16,7 +16,7 @@ Giai đoạn hiện tại **chỉ xây dựng HierarGraph (3 tầng: Crime – L
 
 Cạnh: `RELATES_TO_LAW` (Case→Law), `RELATED_CRIME` (Law→Crime), `SIMILAR_TO` (Case↔Case, kNN), `BELONGS_TO` (Case→Cluster).
 
-## Trạng thái hiện tại: Phase 0–1 (tầng Law + Crime)
+## Giai đoạn đầu: Phase 0–1 (tầng Law + Crime)
 
 Đã hoàn thành:
 - Parser tách BLHS từ file `.docx` gốc thành cây Phần → Chương → Mục → Điều → Khoản → Điểm.

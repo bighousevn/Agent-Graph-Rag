@@ -119,8 +119,9 @@ def test_citation_label_matches_graph_labels():
 
 def test_steps_for_mode_and_v3_reasoning_service():
     assert [k for k, _ in service.steps_for_mode("v2")] == ["dien_dat_lai", "tim_dieu", "tham_dinh", "tra_loi"]
+    # No symbolic step: it runs only with the development rules (dev_rules, off by default).
     assert [k for k, _ in service.steps_for_mode("full")] == [
-        "dien_dat_lai", "tim_dieu", "tham_dinh", "hop2", "symbolic", "tra_loi", "cove"
+        "dien_dat_lai", "tim_dieu", "tham_dinh", "hop2", "tra_loi", "cove"
     ]
 
     g, _ = build_base_graph(LAWS, [], fake_embed)
@@ -149,8 +150,15 @@ def test_steps_for_mode_and_v3_reasoning_service():
         g, "Đánh bạc qua app 40 triệu có đi tù không?", fake_v3, fake_embed,
         progress=lambda s, info: seen_steps.append(s), reasoning_mode="full",
     )
-    assert "hop2" in seen_steps and "symbolic" in seen_steps and "cove" in seen_steps
+    assert "hop2" in seen_steps and "cove" in seen_steps and "symbolic" not in seen_steps
     assert out["reasoning_mode"] == "full"
     assert out["irac"]["van_de"] == "Đánh bạc qua mạng"
-    assert out["symbolic"]  # Đ321 vs Đ322 invariant triggered
+    assert not out["symbolic"]  # no Đ321 vs Đ322 invariant without dev_rules
+
+    seen_dev = []
+    out_dev = service.ask(
+        g, "Đánh bạc qua app 40 triệu có đi tù không?", fake_v3, fake_embed,
+        progress=lambda s, info: seen_dev.append(s), reasoning_mode="full", cfg={"dev_rules": True},
+    )
+    assert "symbolic" in seen_dev and out_dev["symbolic"]  # Đ321 vs Đ322 invariant with dev_rules
     assert out["cove"] is not None

@@ -1,12 +1,12 @@
-"""Web UI: Vietnamese LegalGraphRAG Q&A with Neuro-Symbolic Legal Reasoning (v3).
+"""Web UI: Vietnamese LegalGraphRAG Q&A with Neuro-Symbolic Legal Reasoning (v4).
 
     .venv/bin/streamlit run app/ui.py      (or ./run_ui.sh)
 
 Tab "Hỏi–đáp" runs the live Q&A + Legal Reasoning pipeline (Hop-1, Auditor,
 Hop-2 PPR + Coverage Critic, Symbolic Pre-Calculator, IRAC Syllogism, and
 Two-Tier Citation + Factored CoVe Verification).
-Tab "Kết quả thí nghiệm" explores the 5-version benchmark progression and
-all 106 pre-run v3 reasoning traces offline.
+Tab "Kết quả thí nghiệm" explores the benchmark progression and
+all 106 pre-run reasoning traces offline.
 """
 import os
 import sys
@@ -19,7 +19,7 @@ import streamlit as st  # noqa: E402
 
 from app import service  # noqa: E402
 
-st.set_page_config(page_title="Trợ lý pháp luật hình sự · LegalGraphRAG v3", page_icon="⚖️", layout="wide")
+st.set_page_config(page_title="Trợ lý pháp luật Việt Nam · LegalGraphRAG v4", page_icon="⚖️", layout="wide")
 
 
 @st.cache_resource(show_spinner="Đang nạp bản đồ tri thức pháp luật…")
@@ -77,18 +77,27 @@ with st.sidebar:
     st_info = g.stats()
     nodes = st_info["nodes"]
     edges = st_info["edges"]
-    st.markdown("**Bản đồ tri thức (HierarGraph)**")
+    st.markdown("**Bản đồ tri thức (HierarGraph · 23 văn bản tĩnh)**")
     st.caption(
-        f"Nút: Điều luật {nodes.get('Law', 0):,} · Tội danh {nodes.get('Crime', 0):,} · "
+        "Kho luật: 9 văn bản quy phạm (2.136 nút Law) · 14 Nghị quyết/Công văn TANDTC (337 nút Guidance)"
+    )
+    st.caption(
+        f"Nút: Điều luật {nodes.get('Law', 0):,} · Hướng dẫn {nodes.get('Guidance', 0):,} · Tội danh {nodes.get('Crime', 0):,} · "
         f"Bản án {nodes.get('Case', 0):,} · Cụm án {nodes.get('Cluster', 0):,}".replace(",", ".")
     )
-    qa_edges = edges.get("RELATED_CRIME", 0) + edges.get("REFERS_TO", 0) + edges.get("LEGAL_DEP", 0)
+    qa_edges = (
+        edges.get("RELATED_CRIME", 0)
+        + edges.get("REFERS_TO", 0)
+        + edges.get("LEGAL_DEP", 0)
+        + edges.get("INTERPRETS", 0)
+    )
     st.caption(
         f"Cạnh hỏi–đáp ({qa_edges:,}): Nối tội {edges.get('RELATED_CRIME', 0)} · "
-        f"Dẫn chiếu {edges.get('REFERS_TO', 0)} · Liên kết nghiệp vụ {edges.get('LEGAL_DEP', 0)}".replace(",", ".")
+        f"Dẫn chiếu {edges.get('REFERS_TO', 0)} · Nghiệp vụ {edges.get('LEGAL_DEP', 0)} · "
+        f"Giải thích {edges.get('INTERPRETS', 0)}".replace(",", ".")
     )
 
-st.title("⚖️ Trợ lý Pháp luật Hình sự — LegalGraphRAG v3")
+st.title("⚖️ Trợ lý Pháp luật Hình sự — LegalGraphRAG v4")
 st.caption(
     "Hệ thống Hỏi–Đáp trên Đồ thị Tri thức Pháp luật Việt Nam tích hợp Tầng Suy luận "
     "(Mở rộng đa chặng · Quy tắc cứng · Tam đoạn luận IRAC · Kiểm chứng độc lập CoVe)"
@@ -129,7 +138,7 @@ def show_result(result: dict):
     cove = result.get("cove") or {}
 
     if irac or symbolic or hop2 or cove:
-        st.subheader("🧠 Tầng Suy luận & Kiểm chứng (v3)")
+        st.subheader("🧠 Tầng Suy luận & Kiểm chứng (v4)")
         col_l, col_r = st.columns(2)
 
         with col_l:
@@ -306,7 +315,7 @@ def run_question(question: str, mode: str):
 with tab_qa:
     titles = [""] + [s["title"] for s in samples()]
     st.selectbox(
-        "Chọn câu hỏi mẫu (gồm các câu Demo nổi bật của v3)",
+        "Chọn câu hỏi mẫu (gồm các câu Demo nổi bật)",
         titles,
         key="sample",
         on_change=pick_sample,
@@ -336,12 +345,24 @@ with tab_qa:
 with tab_results:
     st.subheader("📈 Tiến hóa kết quả trên bộ 106 câu hỏi thực tế")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Đạt chuẩn (v3)", "85 / 106", "+26 câu so với 3.6 gốc")
-    c2.metric("Tỉ lệ đạt / 106", "80.2%", "+24.5% so với 3.6 gốc")
-    c3.metric("Độ chính xác câu rõ", "97.7%", "+18.0% so với 3.6 gốc")
-    c4.metric("Số câu sai (not)", "2 / 106", "-13 câu so với 3.6 gốc", delta_color="inverse")
+    c1.metric("Đạt chuẩn (v4)", "82 / 106", "0 rule Hop-2 · 23 văn bản")
+    c2.metric("Tỉ lệ đạt / 106", "77.4%", "+21.7% so với 3.6 gốc")
+    c3.metric("Độ chính xác câu rõ", "94.3%", "+14.6% so với 3.6 gốc")
+    c4.metric("Số câu sai (not)", "5 / 106", "-10 câu so với 3.6 gốc", delta_color="inverse")
 
-    st.table(service.BENCHMARK_SUMMARY)
+    st.table(
+        list(service.BENCHMARK_SUMMARY)
+        + [
+            {
+                "Phiên bản": "Qwen3.6-35B-A3B (v4 — 23 văn bản, 0 rule Hop-2)",
+                "Đạt (ok)": 82,
+                "Cần hỏi": 19,
+                "Sai (not)": 5,
+                "% Đạt / 106": "77.4%",
+                "Chính xác câu rõ": "94.3%",
+            }
+        ]
+    )
 
     st.divider()
     st.subheader("🔎 Tra cứu chi tiết 106 câu đã chạy bằng bản v3 (không cần bật GPU)")

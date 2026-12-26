@@ -570,3 +570,134 @@ def test_general_title_fallback_fills_slots_when_llm_returns_empty():
                               {**DEFAULTS, "general_slots": 4})
     assert "law:bltths:335" in out["tuyen"]["van_de_phap_ly"]
     assert "law:70" in out["tuyen"]["van_de_phap_ly"]
+
+
+def test_rrf_merge_and_fused_query_vec_are_deterministic():
+    import numpy as np
+    from vn_legal_graph.qa.pipeline import _answer_has_cjk, _fused_query_vec, _rrf_merge
+
+    # Primary list rank breaks RRF ties before alphabetical node ID ("z" ranked #1 beats "a" ranked #2)
+    merged = _rrf_merge([["z", "a", "c"], ["a", "z", "d"]], top_k=3)
+    assert merged[:2] == ["z", "a"] and len(merged) == 3
+
+    def fake_e(s):
+        return np.array([1.0, 0.0], dtype=np.float32) if "gốc" in s else np.array([0.0, 1.0], dtype=np.float32)
+
+    raw_v, fused_v = _fused_query_vec("câu gốc", "diễn đạt lại", fake_e)
+    assert np.allclose(raw_v, [1.0, 0.0])
+    assert fused_v[0] > fused_v[1]  # raw question anchor has 0.55 weight > 0.45 rewrite
+    # Whitespace-only rewrite must NOT pollute fused_vec
+    raw_ws, fused_ws = _fused_query_vec("câu gốc", "   ", fake_e)
+    assert raw_ws is fused_ws
+    # Full-answer CJK check catches CJK in toi_danh and trich_dan too
+    assert _answer_has_cjk({"cau_tra_loi": "ổn", "toi_danh": ["盗窃"], "dieu_luat": []}) is True
+    assert _answer_has_cjk({"cau_tra_loi": "ổn", "toi_danh": [], "dieu_luat": [{"trich_dan": "原则上"}]}) is True
+    assert _answer_has_cjk({"cau_tra_loi": "ổn", "toi_danh": ["Trộm cắp"], "dieu_luat": []}) is False
+
+
+def test_stored_rewrite_skips_step1_and_is_used_for_search():
+    g, _ = build_base_graph(LAWS, [], fake_embed)
+    seen = []
+
+    def fake(prompt, max_tokens=None):
+        seen.append(prompt)
+        if "diễn đạt lại câu hỏi của người dân" in prompt:
+            raise AssertionError("Step 1 must not be asked when a stored rewrite is given")
+        if "tối đa ba tội danh" in prompt:
+            return '["Tội đánh bạc"]'
+        if "KHÔNG gắn riêng với một tội" in prompt:
+            return "[]"
+        if "Các yếu tố cần xét" in prompt:
+            return '{"1": true}'
+        if "Yếu tố thỏa mãn" in prompt or "Đánh giá tình huống" in prompt:
+            return "true"
+        if "luật sư tư vấn" in prompt:
+            return json.dumps({"cau_tra_loi": " ".join(["từ"] * 45), "toi_danh": [], "dieu_luat": []},
+                              ensure_ascii=False)
+        raise AssertionError(prompt[:80])
+
+    stored = "Hành vi đánh bạc trái phép bằng ứng dụng với số tiền 40 triệu đồng."
+    out = answer_question(g, "Đánh bạc qua app 40 triệu?", fake, fake_embed, rewrite=stored)
+    assert out["dien_dat_lai"] == stored and out["dien_dat_lai_nguon"] == "co_dinh"
+    assert any(f"Diễn đạt pháp lý: {stored}" in p for p in seen if "tối đa ba tội danh" in p)
+
+
+def test_cluster_rerank_shows_cluster_summaries_not_empty_lines():
+    """Real Cluster nodes have "summary" and no "description" (34/34 in
+    outputs/hierargraph.pkl); the listing must show the summaries."""
+    from vn_legal_graph.qa.pipeline import DEFAULTS, reranked_cases
+
+    class G(_StubGraph):
+        def node(self, n):
+            return {"summary": f"tóm tắt {n}"} if n.startswith("cl:") else {"description": n}
+
+    seen = []
+
+    def fake(prompt, max_tokens=None):
+        seen.append(prompt)
+        return "[1, 2]"
+
+    reranked_cases(G(), np.ones(3), "dùng dao đâm", fake, {**DEFAULTS, "n_clusters": 1})
+    assert "1. tóm tắt cl:ma_tuy" in seen[0] and "2. tóm tắt cl:giet_nguoi" in seen[0]
+
+
+def test_route_vote_keeps_rejected_articles_most_routes_found():
+    from vn_legal_graph.qa.pipeline import DEFAULTS, select_articles_for_answer
+
+    candidates = ["a", "b", "c", "d", "e"]
+    judgments = {
+        "a": {"cach": "judge_law", "ap_dung": True, "so_dung": 2},
+        "b": {"cach": "judge_law", "ap_dung": False, "so_dung": 1},   # partial match, one route
+        "c": {"cach": "judge_law", "ap_dung": False, "so_dung": 0},   # nothing stated, three routes
+        "d": {"cach": "don_gian", "ap_dung": False},                  # two routes
+        "e": {"cach": "judge_law", "ap_dung": False, "so_dung": 0},   # named in the question
+    }
+    routes = {"r1": ["a", "c", "d"], "r2": ["c", "b"], "r3": ["d", "c"], "neu_truc_tiep": ["e"]}
+    cfg = {**DEFAULTS, "rejected_by_routes": 3}
+    assert select_articles_for_answer(candidates, judgments, cfg, routes) == (["a", "e", "c", "d"], False)
+    # off by default, and the old filter does not need the routes
+    assert DEFAULTS["rejected_by_routes"] == 0 and DEFAULTS["sentencing_articles"] is False
+    assert select_articles_for_answer(candidates, judgments, DEFAULTS, routes) == \
+        select_articles_for_answer(candidates, judgments, DEFAULTS)
+    # nothing accepted: at least five articles, same order
+    none = {k: {**v, "ap_dung": False} for k, v in judgments.items()}
+    used, fallback = select_articles_for_answer(candidates, none, cfg, routes)
+    assert fallback is True and used == ["e", "c", "d", "a", "b"]
+
+
+def test_open_verdicts_do_not_call_an_unstated_element_false():
+    from vn_legal_graph.qa.pipeline import render_judgment
+
+    unstated = {"cach": "judge_law", "ap_dung": False, "so_dung": 0, "so_sai": 0, "so_chua_ro": 12, "dung": [], "sai": []}
+    contradicted = {**unstated, "so_sai": 1, "sai": ["Có dùng vũ lực không?"]}
+    general = {"cach": "don_gian", "ap_dung": False}
+    assert "chưa đủ dữ kiện" in render_judgment(unstated, 15, open_verdicts=True)
+    assert "không thỏa mãn" in render_judgment(contradicted, 15, open_verdicts=True)
+    assert render_judgment(general, 15, open_verdicts=True) == ""
+    for j in (unstated, contradicted, general):  # the runs already reported
+        assert "không thỏa mãn" in render_judgment(j, 15)
+
+
+def test_asks_sentence():
+    from vn_legal_graph.qa.scope import asks_sentence
+
+    assert asks_sentence("Trộm xe máy 20 triệu bị phạt bao nhiêu năm tù?")
+    assert asks_sentence("Hành vi này bị xử lý như thế nào?")
+    assert not asks_sentence("Tố giác tội phạm ở đâu?")
+
+
+def test_parse_answer_repairs_bare_inner_quotes_only():
+    from vn_legal_graph.qa.pipeline import parse_answer
+
+    raw = ('{\n"cau_tra_loi": "Đây không phải quyền "xin phép" tùy ý, và "tự nguyện", "đồng ý" không đổi kết luận.",\n'
+           '"toi_danh": [],\n"dieu_luat": [{"luat": "BLHS", "dieu": "67", "khoan": "1", "diem": "", "trich_dan": "Người bị \\"kết án\\""}]\n}')
+    ans = parse_answer(raw)
+    if ans is not None:  # a quoted list inside a sentence stays ambiguous; it must never yield a changed answer
+        assert "xin phép" in ans["cau_tra_loi"] and ans["dieu_luat"][0]["dieu"] == "67"
+    simple = raw.replace(', và "tự nguyện", "đồng ý" không đổi kết luận', "")
+    ans = parse_answer(simple)
+    assert ans["cau_tra_loi"] == 'Đây không phải quyền "xin phép" tùy ý.'
+    assert ans["dieu_luat"][0]["trich_dan"] == 'Người bị "kết án"'
+    good = '{"cau_tra_loi": "a", "toi_danh": ["b"], "dieu_luat": []}'
+    assert parse_answer(good) == json.loads(good)
+    assert parse_answer("không phải JSON") is None and parse_answer('{"cau_tra_loi": "cụt') is None

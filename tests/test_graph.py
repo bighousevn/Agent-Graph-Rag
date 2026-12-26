@@ -152,3 +152,54 @@ def test_other_code_is_namespaced():
     assert "law:bltths:155" in g.graph and "law:155" not in g.graph
     assert g.node("law:bltths:155")["bo_luat"] == "BLTTHS"
     assert g.node("law:249")["bo_luat"] == "BLHS"
+
+
+def test_static_guidance_nodes_and_interprets_edges(tmp_path):
+    from vn_legal_graph.qa.pipeline import guidance_items, guidance_laws, pick_guidance
+
+    laws = [
+        {
+            "id": 173,
+            "suffix": "",
+            "items": [{
+                "text": "Điều 173. Tội trộm cắp tài sản ...",
+                "crime": ["Tội trộm cắp tài sản"],
+                "judge_dep": [],
+                "related_laws": [
+                    {"loai": "van_ban_huong_dan", "id": "Nghị quyết 04/2025/NQ-HĐTP, Điều 2", "text": "Hướng dẫn định lượng trộm cắp tài sản"},
+                ],
+            }],
+        },
+        {
+            "id": 249,
+            "suffix": "",
+            "items": [{
+                "text": "Điều 249. Tội tàng trữ trái phép chất ma túy ...",
+                "crime": ["Tội tàng trữ trái phép chất ma túy"],
+                "judge_dep": [],
+                "related_laws": [
+                    {"loai": "van_ban_huong_dan", "id": "Công văn 64/TANDTC-PC, mục 3", "text": "Hướng dẫn xử lý hành vi ma túy"},
+                ],
+            }],
+        },
+    ]
+    g, _ = build_base_graph(laws, [], fake_embed)
+    assert len(g.nodes_of("Guidance")) == 2
+    assert g.stats()["edges"]["INTERPRETS"] == 2
+    for gid in g.nodes_of("Guidance"):
+        assert g.embedding(gid) is not None
+
+    # Save & load preserves static Guidance nodes, vectors, and INTERPRETS edges
+    pkl = tmp_path / "g_static.pkl"
+    g.save(str(pkl))
+    g2 = HierarGraph.load(str(pkl))
+    assert len(g2.nodes_of("Guidance")) == 2
+    assert g2.stats()["edges"]["INTERPRETS"] == 2
+
+    # Route 2 search & pick_guidance work with embed=None (100% static vectors!)
+    q = fake_embed("ma túy")
+    assert guidance_laws(g2, q, embed=None, top_k=1) == ["law:249"]
+    items = guidance_items(g2, "law:249")
+    assert len(items) == 1 and "Công văn 64" in items[0]["id"]
+    picked = pick_guidance(items, q, embed=None, budget=200, g=g2)
+    assert "ma túy" in picked

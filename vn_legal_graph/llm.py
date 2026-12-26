@@ -31,8 +31,14 @@ THINK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
 def no_think(model: str, thinking: str) -> bool:
     """Qwen3 thinks by default; "/no_think" in the message switches it off
-    on any server (Ollama, vLLM), like DeepSeek's thinking flag."""
+    on any server (Ollama, vLLM), like DeepSeek's thinking flag. Provider
+    "vllm" uses the chat template switch instead (see _request_kwargs)."""
     return "qwen3" in model.lower() and thinking != "enabled"
+
+
+# OpenAI-compatible servers that take Qwen's chat-template switch
+# ("chat_template_kwargs": {"enable_thinking": ...}) instead of "/no_think".
+TEMPLATE_THINKING_PROVIDERS = ("vllm",)
 
 
 def strip_think(text: str) -> str:
@@ -75,6 +81,8 @@ class LLMClient:
             self._client = OpenAI(
                 base_url=self.llm_config.base_url,
                 api_key=self.llm_config.api_key,
+                # Modal proxy auth (modal_vllm_app.py); none for public APIs.
+                default_headers=self.llm_config.headers or None,
             )
         return self._client
 
@@ -102,6 +110,10 @@ class LLMClient:
             fields["think"] = False
         if self.llm_config.provider == "ollama":
             fields["ollama_native"] = True  # not the /v1 answers of the first Kaggle run
+        elif self.llm_config.provider in TEMPLATE_THINKING_PROVIDERS:
+            fields["provider"] = self.llm_config.provider  # never mixed with Ollama answers
+        if self.llm_config.temperature <= 0:
+            fields["greedy_seed"] = 42  # isolate deterministic greedy cache from older unseeded entries
         key = json.dumps(
             fields,
             ensure_ascii=False,
@@ -118,7 +130,7 @@ class LLMClient:
         cfg = self.llm_config
         use_think = self._use_think(think)
         thinking_str = "enabled" if use_think else "disabled"
-        if no_think(cfg.model, thinking_str):
+        if cfg.provider not in TEMPLATE_THINKING_PROVIDERS and no_think(cfg.model, thinking_str):
             prompt = prompt + "\n/no_think"
         kwargs = {
             "model": cfg.model,
@@ -134,8 +146,20 @@ class LLMClient:
             if use_think:
                 kwargs["max_tokens"] = max(kwargs["max_tokens"], 8192)
                 return kwargs
+        elif cfg.provider in TEMPLATE_THINKING_PROVIDERS:
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": use_think}}
         kwargs["temperature"] = cfg.temperature
+        if cfg.temperature <= 0:
+            kwargs["seed"] = 42
         return kwargs
+
+    @staticmethod
+    def _ollama_options(cfg: LLMConfig, limit: int) -> dict:
+        opts: dict = {"temperature": cfg.temperature, "num_predict": max(limit, OLLAMA_MIN_PREDICT)}
+        if cfg.temperature <= 0:
+            # Lock greedy sampling parameters so Ollama does not vary tie-breaking across runs.
+            opts.update({"seed": 42, "top_k": 1, "top_p": 1.0})
+        return opts
 
     def _ollama_chat(
         self, prompt: str, max_tokens: Optional[int], think: Optional[bool] = None
@@ -151,7 +175,7 @@ class LLMClient:
             "messages": [{"role": "user", "content": prompt}],
             "stream": False,
             "think": use_think,
-            "options": {"temperature": cfg.temperature, "num_predict": max(limit, OLLAMA_MIN_PREDICT)},
+            "options": self._ollama_options(cfg, limit),
         }
         url = re.sub(r"/v1/?$", "", cfg.base_url.rstrip("/")) + "/api/chat"
         extra = {"headers": cfg.headers} if cfg.headers else {}  # Modal proxy auth (modal_app.py)
@@ -174,7 +198,7 @@ class LLMClient:
             "messages": [{"role": "user", "content": prompt}],
             "stream": True,
             "think": use_think,
-            "options": {"temperature": cfg.temperature, "num_predict": max(limit, OLLAMA_MIN_PREDICT)},
+            "options": self._ollama_options(cfg, limit),
         }
         url = re.sub(r"/v1/?$", "", cfg.base_url.rstrip("/")) + "/api/chat"
         extra = {"headers": cfg.headers} if cfg.headers else {}
@@ -198,6 +222,15 @@ class LLMClient:
                     truncated = data.get("done_reason") == "length"
                     break
         return strip_think("".join(chunks)), truncated
+
+    def raw_chat(self, prompt: str, max_tokens: Optional[int] = None, think: Optional[bool] = None):
+        """(text, truncated) for one call, never cached: for health checks and
+        determinism probes (scripts/determinism_probe.py, run_on_modal.py)."""
+        if self.llm_config.provider == "ollama":
+            return self._ollama_chat(prompt, max_tokens, think=think)
+        resp = self._get_client().chat.completions.create(**self._request_kwargs(prompt, max_tokens, think=think))
+        choice = resp.choices[0]
+        return strip_think(choice.message.content or ""), choice.finish_reason == "length"
 
     def generate(
         self,
@@ -241,18 +274,27 @@ class LLMClient:
                     truncated = choice.finish_reason == "length"
                     if on_chunk is not None and text:
                         on_chunk(text)
-                if truncated:
-                    # Cut off by the token limit: return it (the caller's
+                if truncated and max_tokens is None:
+                    # Cut off by the default limit: return it (the caller's
                     # parser decides), but never cache it, or a re-run with
-                    # a larger limit would get the truncated answer back.
+                    # a larger default would get the truncated answer back.
                     print(
                         f"Warning: LLM answer truncated at max_tokens="
-                        f"{max_tokens or self.llm_config.max_tokens}; not cached."
+                        f"{self.llm_config.max_tokens}; not cached."
                     )
                     return text
+                if truncated:
+                    # An explicit limit is part of the cache key, so a larger
+                    # limit is a new key: caching the cut answer is safe and
+                    # makes a re-run from cache replay this run exactly
+                    # (before, every cut answer was asked again on re-runs).
+                    print(f"Warning: LLM answer truncated at max_tokens={max_tokens}; cached as truncated.")
                 if cache_path:
+                    entry = {"prompt": prompt, "response": text}
+                    if truncated:
+                        entry["truncated"] = True
                     with open(cache_path, "w", encoding="utf-8") as f:
-                        json.dump({"prompt": prompt, "response": text}, f, ensure_ascii=False)
+                        json.dump(entry, f, ensure_ascii=False)
                 return text
             except Exception as e:  # noqa: BLE001 - broad on purpose, retried
                 last_error = e

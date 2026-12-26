@@ -19,7 +19,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 import networkx as nx
 import numpy as np
 
-NODE_TYPES = ("Crime", "Law", "Case", "Cluster")
+NODE_TYPES = ("Crime", "Law", "Guidance", "Case", "Cluster")
 
 
 def _normalize(v: np.ndarray) -> np.ndarray:
@@ -70,6 +70,14 @@ class HierarGraph:
                 out.append(source)
         return out
 
+    def edges_of(self, relations: Iterable[str]) -> List[Tuple[str, str, str]]:
+        rel_set = set(relations)
+        return [
+            (u, v, data["relation"])
+            for u, v, data in self.graph.edges(data=True)
+            if data.get("relation") in rel_set
+        ]
+
     # ---- vectors ---------------------------------------------------------
 
     def embedding(self, node_id: str) -> Optional[np.ndarray]:
@@ -119,7 +127,8 @@ class HierarGraph:
             data = pickle.load(f)
         g = cls()
         g.graph = data["graph"]
-        g._emb = data["embeddings"]
+        raw_emb = data["embeddings"]
+        g._emb = {t: dict(raw_emb.get(t, {})) for t in NODE_TYPES}
         return g
 
     def stats(self) -> Dict[str, Dict[str, int]]:

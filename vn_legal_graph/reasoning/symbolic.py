@@ -11,8 +11,11 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 # Exhaustive list of BLHS articles whose KHOẢN 1 ONLY is prosecuted on victim
-# request under Điều 155 khoản 1 BLTTHS (2015, amended 2021).
-BLTTHS_155_K1_CRIMES = frozenset({134, 135, 136, 138, 139, 141, 143, 155, 156, 226})
+# request under Điều 155 khoản 1 BLTTHS, as worded in the BLTTHS text the graph
+# is built from ("khoản 1 các điều 134, 135, 136, 138, 139, 141, 143, 155 và
+# 156"). Điều 226 was in the 2015 wording but is not in the current one; the
+# old list kept it (tests/test_symbolic.py checks this against the graph).
+BLTTHS_155_K1_CRIMES = frozenset({134, 135, 136, 138, 139, 141, 143, 155, 156})
 
 _MONTH_UNIT = r"(?:tháng|thg|th)"
 _YEAR_UNIT = r"(?:năm|nam)"
@@ -33,10 +36,10 @@ _APPEAL_DAYS_RE = re.compile(
 )
 
 _BIRTH_MY_RE = re.compile(
-    r"sinh\s*(?:ngày\s*\d{1,2}\s*[/\-]\s*)?(?:tháng\s*)?(\d{1,2})\s*[/\-]\s*((?:19|20)\d{2})",
+    r"sinh\s*(?:vào\s*)?(?:ngày\s*\d{1,2}\s*[/\-]\s*)?(?:tháng\s*)?(\d{1,2})\s*[/\-]\s*((?:19|20)\d{2})",
     re.I,
 )
-_BIRTH_Y_RE = re.compile(r"sinh\s*(?:năm\s*)?((?:19|20)\d{2})\b", re.I)
+_BIRTH_Y_RE = re.compile(r"sinh\s*(?:vào\s*)?(?:năm\s*)?((?:19|20)\d{2})\b", re.I)
 _PREGNANT_RE = re.compile(r"(?:có\s+thai|mang\s+thai|bầu)\s*(?:được\s*|khoảng\s*)?(\d{1,2})\s*tháng", re.I)
 
 _MULT_USD_RE = re.compile(
@@ -73,11 +76,15 @@ def check_sentence_reduction_ratio(question: str) -> Optional[Dict]:
     one_third = total_m / 3.0
     reached = served_m + 1e-9 >= one_third
     status = "ĐÃ ĐẠT" if reached else "CHƯA ĐẠT"
+    boundary_note = (
+        f"{served_m:g} >= {one_third:g} là ĐÃ ĐẠT, KHÔNG viết chưa đủ"
+        if abs(served_m - one_third) < 1e-6
+        else f"{served_m:g} vs {one_third:.2f}"
+    )
     fact = (
         f"[Toán học Điều 63 BLHS] Tổng án = {total_m:g} tháng; 1/3 thời hạn = {one_third:.2f} tháng; "
         f"đã chấp hành = {served_m:g} tháng ({served_m / total_m * 100:.1f}%) → "
-        f"{status} mốc tối thiểu ít nhất 1/3 thời hạn để xét giảm án lần đầu "
-        f"({'5 >= 5 là ĐÃ ĐẠT, KHÔNG viết chưa đủ' if abs(served_m - one_third) < 1e-6 else f'{served_m:g} vs {one_third:.2f}'})."
+        f"{status} mốc tối thiểu ít nhất 1/3 thời hạn để xét giảm án lần đầu ({boundary_note})."
     )
     return {
         "total_months": total_m,
@@ -97,6 +104,13 @@ def check_appeal_window(question: str) -> Optional[Dict]:
     if days <= 0 or days > 365:
         return None
     within = days <= 15
+    # Điều 333 khoản 1: for a defendant or party absent at the hearing the 15
+    # days run from receipt of the judgment or its posting, not from the
+    # pronouncement; the question rarely says which, so the fact says both.
+    absent_note = (
+        " Lưu ý: nếu bị cáo/đương sự VẮNG MẶT tại phiên tòa thì 15 ngày tính từ ngày họ nhận được bản án "
+        "hoặc ngày bản án được niêm yết (Điều 333 khoản 1 BLTTHS)."
+    )
     if within:
         fact = (
             f"[Thời hạn Điều 333 BLTTHS] Bản án sơ thẩm mới tuyên {days} ngày (<= 15 ngày) → "
@@ -106,9 +120,10 @@ def check_appeal_window(question: str) -> Optional[Dict]:
     else:
         fact = (
             f"[Thời hạn Điều 333 & 335 BLTTHS] Đã quá {days} ngày (> 15 ngày kể từ ngày tuyên án) → "
-            f"đã hết thời hạn kháng cáo thông thường; chỉ được xem xét kháng cáo quá hạn theo Điều 335 BLTTHS "
-            f"nếu có lý do bất khả kháng hoặc trở ngại khách quan."
+            f"nếu người kháng cáo có mặt khi tuyên án thì đã hết thời hạn kháng cáo thông thường; chỉ được xem xét "
+            f"kháng cáo quá hạn theo Điều 335 BLTTHS nếu có lý do bất khả kháng hoặc trở ngại khách quan."
         )
+    fact += absent_note
     return {"days_since_judgment": days, "within_15_days": within, "fact": fact}
 
 
@@ -132,9 +147,13 @@ def check_birth_age_and_pregnancy(
         seen_spans.append(m.span())
         age_now = (ref_year * 12 + ref_month - (by * 12 + bm)) / 12.0
         age_act = (act_total_m - (by * 12 + bm)) / 12.0
+        # 14 is the age of criminal liability (BLHS Điều 12 khoản 2); 13 and 16
+        # are victim-age marks (Điều 142, 145). The old "13 to under 16"
+        # bracket hid the 14 mark.
         bracket_act = (
             "dưới 13 tuổi" if age_act < 13 else
-            "từ đủ 13 đến dưới 16 tuổi" if age_act < 16 else
+            "từ đủ 13 đến dưới 14 tuổi" if age_act < 14 else
+            "từ đủ 14 đến dưới 16 tuổi" if age_act < 16 else
             "từ đủ 16 đến dưới 18 tuổi" if age_act < 18 else
             "từ đủ 18 tuổi trở lên"
         )
@@ -152,18 +171,20 @@ def check_birth_age_and_pregnancy(
             "fact": fact,
         })
 
-    if not out:
-        for m in _BIRTH_Y_RE.finditer(question):
-            by = int(m.group(1))
-            if not (1940 <= by <= ref_year):
-                continue
-            age_approx = ref_year - by
-            if 10 <= age_approx <= 25:
-                fact = (
-                    f"[Tính tuổi] Sinh năm {by}: đến tháng {ref_month}/{ref_year} khoảng {age_approx - 1}–{age_approx} tuổi "
-                    f"(cần đối chiếu chính xác ngày/tháng sinh với mốc 13, 16, 18 tuổi tại thời điểm hành vi)."
-                )
-                out.append({"birth_year": by, "age_approx": age_approx, "fact": fact})
+    for m in _BIRTH_Y_RE.finditer(question):
+        ms, me = m.span()
+        if any(s <= ms and me <= e for s, e in seen_spans):
+            continue
+        by = int(m.group(1))
+        if not (1940 <= by <= ref_year):
+            continue
+        age_approx = ref_year - by
+        if 10 <= age_approx <= 25:
+            fact = (
+                f"[Tính tuổi] Sinh năm {by}: đến tháng {ref_month}/{ref_year} khoảng {age_approx - 1}–{age_approx} tuổi "
+                f"(cần đối chiếu chính xác ngày/tháng sinh với mốc 13, 14, 16, 18 tuổi tại thời điểm hành vi)."
+            )
+            out.append({"birth_year": by, "age_approx": age_approx, "fact": fact})
     return out
 
 
@@ -176,12 +197,24 @@ def check_multiplied_amounts(question: str) -> List[Dict]:
         amt = int(raw_amt)
         if n_people >= 2 and amt >= 100:
             total_usd = n_people * amt
-            est_vnd_bil = total_usd * 25_000 / 1_000_000_000
+            est_vnd = total_usd * 25_000
+            if est_vnd >= 1_000_000_000:
+                vnd_s = f"~{est_vnd / 1_000_000_000:.2f} tỷ đồng"
+            else:
+                vnd_s = f"~{est_vnd / 1_000_000:.1f} triệu đồng"
+            if est_vnd >= 500_000_000:
+                bracket = ", vượt mốc 500 triệu đồng"
+            elif est_vnd >= 200_000_000:
+                bracket = ", thuộc khoảng từ 200 triệu đến dưới 500 triệu đồng"
+            elif est_vnd >= 50_000_000:
+                bracket = ", thuộc khoảng từ 50 triệu đến dưới 200 triệu đồng"
+            else:
+                bracket = ""
             fact = (
                 f"[Tổng giá trị tài sản] {n_people} người × {amt:,} USD = {total_usd:,} USD "
-                f"(ước tính ~{est_vnd_bil:.2f} tỷ đồng, vượt xa mốc 500 triệu đồng)."
+                f"(ước tính {vnd_s} theo tỷ giá tham khảo 25.000đ/USD{bracket})."
             )
-            out.append({"n": n_people, "unit_usd": amt, "total_usd": total_usd, "fact": fact})
+            out.append({"n": n_people, "unit_usd": amt, "total_usd": total_usd, "est_vnd": est_vnd, "fact": fact})
     return out
 
 
@@ -256,48 +289,67 @@ def check_procedural_invariants(question: str, shown_laws: Dict[str, str]) -> Li
     q = question.lower()
     invariants: List[str] = []
 
-    # 1. Prosecution vs investigation authority
-    if ("công an" in q or "cqđt" in q or "hồ sơ" in q) and any(
-        w in q for w in ("giải quyết", "truy tố", "khởi tố", "chuyển lên", "ngâm đơn", "ỉm hồ sơ")
+    # 1. Prosecution vs investigation authority (BLTTHS: VKS prosecutes, CQĐT investigates)
+    if ("công an" in q or "cqđt" in q or "cơ quan điều tra" in q or "hồ sơ" in q) and any(
+        w in q for w in ("giải quyết", "truy tố", "khởi tố", "chuyển lên", "tố giác", "điều tra")
     ):
         invariants.append(
             "[Thẩm quyền tố tụng] Công an / Cơ quan điều tra có thẩm quyền tiếp nhận tố giác, khởi tố vụ án/bị can và điều tra; "
             "VIỆN KIỂM SÁT mới có thẩm quyền ra quyết định TRUY TỐ (lập cáo trạng). KHÔNG viết công an ra quyết định truy tố."
         )
 
-    # 2. Relative merit mitigation (Đ51 k1 điểm x vs khoản 2)
-    if any(w in q for w in ("ông bà", "bố là bệnh binh", "bố mẹ liệt sĩ", "người có công")) and any(
-        w in q for w in ("giảm nhẹ", "đánh bạc", "khởi tố", "tạm giam")
+    # 2. Relative merit mitigation scope (BLHS Điều 51 khoản 1 điểm x vs khoản 2)
+    if any(
+        w in q for w in ("người có công", "công cách mạng", "liệt sĩ", "thương binh", "bệnh binh", "gia đình chính sách")
+    ) and (
+        any("Điều 51" in lbl for lbl in shown_laws)
+        or any(w in q for w in ("giảm nhẹ", "tình tiết", "hình phạt", "án treo", "khởi tố", "xét xử", "tạm giam"))
     ):
         invariants.append(
             "[Quy tắc Điều 51 BLHS] Điểm x khoản 1 Điều 51 CHỈ áp dụng khi BẢN THÂN người phạm tội là người có công với cách mạng "
-            "hoặc là cha, mẹ, vợ, chồng, con của liệt sĩ. Ông/bà nội ngoại có công cách mạng hoặc bố là bệnh binh "
-            "KHÔNG thuộc điểm x khoản 1, mà được Tòa án xem xét theo KHOẢN 2 Điều 51 BLHS."
+            "hoặc là cha, mẹ, vợ, chồng, con của liệt sĩ. Thân nhân khác có công cách mạng (ông/bà nội ngoại, hoặc thân nhân là thương/bệnh binh "
+            "không thuộc diện cha, mẹ, vợ, chồng, con liệt sĩ) KHÔNG thuộc điểm x khoản 1, mà được Tòa án xem xét theo KHOẢN 2 Điều 51 BLHS."
         )
 
-    # 3. Confusable crime guard: Đ321 vs Đ322
+    # 3. Confusable crime guard: BLHS Điều 321 vs Điều 322
     if "đánh bạc" in q and "tổ chức đánh bạc" not in q and "gá bạc" not in q:
         invariants.append(
             "[Phân biệt tội danh] Câu hỏi hỏi về Tội đánh bạc (Điều 321 BLHS: khoản 2 là 03–07 năm tù), "
             "KHÔNG nhầm sang Tội tổ chức đánh bạc hoặc gá bạc (Điều 322 BLHS: khoản 2 là 05–10 năm tù)."
         )
 
-    # 4. Confusable crime guard: Đ171 Cướp giật vs Đ168 Cướp
-    if any(w in q for w in ("cướp giật", "cướp tiệm vàng", "sơ hở rồi bỏ chạy", "điều 171")) or any(
-        "Điều 171" in lbl for lbl in shown_laws
-    ):
+    # 4. Confusable crime guard: BLHS Điều 171 (Cướp giật) vs Điều 168 (Cướp)
+    if any(w in q for w in ("cướp giật", "điều 171")) or any("Điều 171" in lbl for lbl in shown_laws):
         invariants.append(
             "[Phân biệt cấu thành Điều 171 vs Điều 168] Tội cướp giật tài sản (Điều 171) là hành vi công khai, nhanh chóng chiếm đoạt "
             "tài sản rồi tẩu thoát — KHÔNG yêu cầu yếu tố dùng vũ lực (dùng vũ lực/đe dọa ngay tức khắc để chiếm đoạt là Tội cướp tài sản Điều 168). "
             "Không dùng vũ lực KHÔNG biến hành vi giật tài sản thành tranh chấp dân sự."
         )
 
-    # 5. Confusable crime guard: Đ341 (tài liệu giả) vs Đ342 (tài liệu thật)
-    if any(w in q for w in ("bằng giả", "giấy tờ giả", "tài liệu giả", "bằng thpt giả", "làm giả")):
+    # 5. Confusable crime guard: BLHS Điều 341 (tài liệu giả) vs Điều 342 (tài liệu thật)
+    if any(w in q for w in ("bằng giả", "giấy tờ giả", "tài liệu giả", "con dấu giả", "làm giả")) or any(
+        "Điều 341" in lbl or "Điều 342" in lbl for lbl in shown_laws
+    ):
         invariants.append(
             "[Phân biệt Điều 341 vs Điều 342] Mua/làm/sử dụng bằng cấp, giấy tờ GIẢ xét theo Điều 341 BLHS "
             "(Tội làm giả con dấu, tài liệu của cơ quan, tổ chức; tội sử dụng con dấu hoặc tài liệu giả), "
             "KHÔNG áp Điều 342 (chiếm đoạt, mua bán con dấu/tài liệu THẬT)."
+        )
+
+    # 6. Statutory criminal-vs-administrative threshold for property offenses (BLHS Đ173/174/175/178 vs NĐ 282)
+    has_nd282 = any("282/2025" in lbl or "ND282" in lbl.upper() for lbl in shown_laws)
+    has_prop_crime = any(
+        "BLHS" in lbl and bool(re.search(r"\bĐiều\s+(?:173|174|175|178)\b", lbl))
+        for lbl in shown_laws
+    )
+    if has_nd282 and has_prop_crime:
+        invariants.append(
+            "[Ranh giới hình sự – hành chính về tài sản] Theo BLHS, hành vi trộm cắp (Đ173), lừa đảo (Đ174), "
+            "hủy hoại/cố ý làm hư hỏng tài sản (Đ178) có giá trị từ 2.000.000 đồng trở lên (hoặc từ 4.000.000 đồng "
+            "trở lên đối với Đ175) cấu thành TỘI PHẠM HÌNH SỰ khi thỏa mãn đầy đủ dấu hiệu cấu thành tội phạm "
+            "(lỗi cố ý đối với Đ178; thủ đoạn gian dối, bỏ trốn hoặc cố tình không trả dù có điều kiện đối với Đ175 — "
+            "nếu chỉ là tranh chấp dân sự hoặc lỗi vô ý dưới 100 triệu đồng theo Đ180 thì không cấu thành các tội này); "
+            "chỉ dưới ngưỡng giá trị (và không có tình tiết định tội đặc biệt khác) mới xử phạt hành chính theo Nghị định 282/2025/NĐ-CP."
         )
 
     return invariants

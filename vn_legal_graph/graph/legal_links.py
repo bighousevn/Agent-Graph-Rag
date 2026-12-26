@@ -65,7 +65,8 @@ _STAR_DEPS: Tuple[Tuple[str, Tuple[str, str], Sequence[Tuple[str, str]]], ...] =
     (
         "victim_request",
         ("BLTTHS", "155"),
-        [("BLHS", str(a)) for a in (134, 135, 136, 138, 139, 141, 143, 155, 156, 226)],
+        # Current wording lists 9 articles; Điều 226 was only in the 2015 wording.
+        [("BLHS", str(a)) for a in (134, 135, 136, 138, 139, 141, 143, 155, 156)],
     ),
     # Suspended sentence (Đ65) <-> below-bracket penalty (Đ54), mitigation (Đ51), early reduction (Đ63)
     (
@@ -288,11 +289,23 @@ def _law_subgraph(g: HierarGraph, relations: Tuple[str, ...]) -> nx.Graph:
     sentencing / confusable-crime links.
     """
     sub = nx.Graph()
-    rel_set = set(relations)
-    for u, v, data in g.graph.edges(data=True):
-        rel = data.get("relation")
-        if rel not in rel_set:
-            continue
+    if hasattr(g, "edges_of"):
+        edge_iter = g.edges_of(relations)
+    elif hasattr(g, "graph"):
+        rel_set = set(relations)
+        edge_iter = [
+            (u, v, data.get("relation"))
+            for u, v, data in g.graph.edges(data=True)
+            if data.get("relation") in rel_set
+        ]
+    else:
+        edge_iter = [
+            (u, v, rel)
+            for u in g.nodes_of("Law")
+            for rel in relations
+            for v in g.neighbors(u, rel)
+        ]
+    for u, v, rel in edge_iter:
         w = 2.0 if rel == LEGAL_DEP else 1.0
         if sub.has_edge(u, v):
             sub[u][v]["weight"] = max(sub[u][v]["weight"], w)
@@ -371,7 +384,9 @@ def expand_law_deps(
     # 1. Prioritize direct LEGAL_DEP neighbors first, then PPR
     direct: List[str] = []
     for src in law_ids:
-        if src not in g.graph:
+        try:
+            g.node(src)
+        except KeyError:
             continue
         for rel in relations:
             for nb in g.neighbors(src, rel):

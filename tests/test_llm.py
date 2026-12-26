@@ -188,3 +188,69 @@ def test_qwen3_openai_think_override_omits_no_think(tmp_path):
     c._client = FakeOpenAI([("<think>2026-2008=18</think>{\"a\": 1}", "stop")])
     assert c.generate("p", think=True) == '{"a": 1}'
     assert c._client.calls[0]["messages"][0]["content"] == "p"
+
+
+def test_ollama_greedy_temperature_locks_seed_and_top_k(tmp_path, monkeypatch):
+    import requests
+
+    sent = []
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"message": {"content": "ok"}, "done_reason": "stop"}
+
+    monkeypatch.setattr(requests, "post", lambda url, json, timeout: sent.append(json) or Resp())
+    greedy = AppConfig(
+        llm=LLMConfig(api_key="ollama", model="qwen3.6:35b-a3b", provider="ollama",
+                      temperature=0.0, base_url="http://localhost:11434/v1"),
+        cache_dir=str(tmp_path / "g"),
+    )
+    LLMClient(greedy).generate("p", max_tokens=16)
+    opts_g = sent[0]["options"]
+    assert opts_g["temperature"] == 0.0 and opts_g["seed"] == 42 and opts_g["top_k"] == 1 and opts_g["top_p"] == 1.0
+
+    warm = AppConfig(
+        llm=LLMConfig(api_key="ollama", model="qwen3.6:35b-a3b", provider="ollama",
+                      temperature=0.7, base_url="http://localhost:11434/v1"),
+        cache_dir=str(tmp_path / "w"),
+    )
+    LLMClient(warm).generate("p", max_tokens=16)
+    assert "top_k" not in sent[1]["options"] and "seed" not in sent[1]["options"]
+
+
+def test_cut_answer_with_explicit_limit_is_cached_for_exact_replay(tmp_path):
+    import json
+
+    c = client_with(tmp_path, [("[cụt", "length")])
+    assert c.generate("p", max_tokens=8) == "[cụt"
+    assert c.generate("p", max_tokens=8) == "[cụt"  # replayed, not asked again
+    assert len(c._client.calls) == 1
+    assert json.load(open(c._cache_path("p", 8), encoding="utf-8"))["truncated"] is True
+
+
+def test_vllm_provider_uses_template_switch_not_no_think(tmp_path):
+    cfg = AppConfig(
+        llm=LLMConfig(api_key="fake", model="Qwen/Qwen3.6-35B-A3B-FP8", provider="vllm", temperature=0.0,
+                      headers={"Modal-Key": "k", "Modal-Secret": "s"}),
+        cache_dir=str(tmp_path),
+    )
+    c = LLMClient(cfg)
+    c._client = FakeOpenAI([("true", "stop")])
+    c.generate("p", max_tokens=16)
+    call = c._client.calls[0]
+    assert call["messages"][0]["content"] == "p"  # no "/no_think" appended
+    assert call["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert call["temperature"] == 0.0 and call["seed"] == 42
+    ollama = LLMClient(AppConfig(llm=LLMConfig(model="Qwen/Qwen3.6-35B-A3B-FP8", provider="ollama", temperature=0.0),
+                                 cache_dir=str(tmp_path)))
+    assert c._cache_path("p", 16) != ollama._cache_path("p", 16)
+
+
+def test_raw_chat_is_never_cached(tmp_path):
+    c = client_with(tmp_path, [("a", "stop"), ("b", "length")])
+    assert c.raw_chat("p", 16) == ("a", False)
+    assert c.raw_chat("p", 16) == ("b", True)
+    assert not list(tmp_path.iterdir())

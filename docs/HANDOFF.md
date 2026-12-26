@@ -4,7 +4,22 @@
 > Nó thay cho toàn bộ cuộc trò chuyện trước, diễn ra trong một container cloud và không chuyển sang máy này được.
 > Đừng hỏi lại những gì đã ghi ở mục "Quyết định đã chốt".
 
-Cập nhật lần cuối: 2026-10-11 (mục 0). Nhánh: `claude/legalgraphrag-framework-hv23z3`.
+Cập nhật lần cuối: 2026-12-26. Nhánh: `feat/neuro-symbolic-engine`.
+
+---
+
+## HIỆN TRẠNG 2026-12-26 — đọc mục này trước
+
+Mục 0 trở xuống mô tả hệ thống tháng 10/2026; khi mâu thuẫn thì mục này đúng.
+
+- **Hệ chính là F:** `--l4l --consult`, preset web `full_l4l_tu_van`, mô hình Qwen3.6-35B-A3B trên Modal (workspace của nhóm). Đồ thị có 2.136 điều luật từ 9 văn bản.
+- **Kết quả, 187 câu luatvietnam (recall / precision điều, %):** không truy xuất 21,6 / 26,1; BM25 45,5 / 54,1; B 62,3 / 63,6; **F 66,5 / 63,4**. F so với B chưa có ý nghĩa thống kê (recall p = 0,076).
+- **Lưu ý:** cả 187 câu từng dùng để chỉnh khâu tìm luật (tháng 10) nên không phải tập ngoài mẫu hoàn toàn. Bản mới cần đo trên câu hỏi mới.
+- **G và H** (`--route-vote --sentencing-articles`, thêm `--article-notes`): đã thử, không dùng, tắt mặc định.
+- **Lỗi đã biết, chưa sửa:** công thức Điều 207 và khoảng 17 điều cùng dạng (cuối `NEURO_SYMBOLIC_2026-12-23.md`); câu trả lời cuối có khi không theo bộ giải.
+- **Việc tiếp theo:** người rành luật duyệt 8 kịch bản IRAC mẫu (`outputs/duyet_kich_ban_irac_mau.xlsx`), soạn đủ 180 kịch bản, rồi chấm Weighted IRAC.
+
+Tài liệu: báo cáo hệ F `BAO_CAO_HE_F_2026-12-25.md` (và `.docx`); chi tiết kỹ thuật, lệnh chạy và mọi lượt thử `NEURO_SYMBOLIC_2026-12-23.md`; bản kiểm toán `AUDIT_2026-12-21_paper_readiness.md`.
 
 ---
 
@@ -49,6 +64,7 @@ Tái hiện LegalGraphRAG (ACL 2026, PDF: <https://aclanthology.org/2026.acl-lon
 | như bài báo (lần 3) | 0,40 | 0,36 | 0,67 |
 | như bài báo, không tách bị cáo (lần 3) | 0,42 | 0,42 | 0,58 |
 | bài báo, Qwen3-8B, CAIL (để so) | 0,409 | 0,479 | — |
+| **test mới 560 án, như bài báo (lần 4, mới 471 án, mục 11.19)** | 0,30 | 0,30 | 0,50 |
 
 - Cả hai chức năng: graph đưa được đáp án vào danh sách ứng viên (hỏi án 48/55 án; hỏi–đáp 75% số điều), điểm mất ở bước Qwen chọn cuối.
 - Hỏi–đáp lần 3, 355 điều chuẩn: graph bỏ sót 41 điều tội, 66 điều phần chung BLHS, 25 điều BLTTHS; 83 điều có trong ứng viên nhưng Qwen không trích.
@@ -58,7 +74,7 @@ Tái hiện LegalGraphRAG (ACL 2026, PDF: <https://aclanthology.org/2026.acl-lon
 
 1. Lần 4 (hỏi–đáp không án) đã chạy, kết quả ở mục 11.13: ngang lần 3. Đã thêm bước diễn đạt lại câu hỏi và sửa tuyến vấn đề pháp lý (mục 11.14); lần 5 đã chạy (mục 11.15): tìm kiếm tốt hơn nhưng điểm cuối trong mức dao động. Sau đó: chống chép prompt (11.16), temperature 0 và phép thử xếp lại điều (11.17); lượt 6/7 đã chạy (mục 11.18): chống chép hiệu quả, xếp lại giúp ít (+5 điều đúng/132 câu); điểm trên 132 câu khó dừng ở 0,35–0,36.
 3. Người dùng muốn **tập trung hỏi–đáp trước**, hỏi án làm sau.
-4. **Kho án mới xong (mục 11.13 "Cào án", 11.18):** graph và test 560 án đã commit. Người dùng chạy Kaggle `CHUC_NANG = 'hoi-an'` (lượt 4, như bài báo, ~122.000 lời gọi, ~10 giờ trên 2 GPU), sau đó `'hoi-an-khongtach'` (lượt 5) ở phiên riêng. Chưa đo truy xuất không LLM trên test mới (`evaluate_retrieval.py` chạy >1 giờ trên CPU, người dùng bỏ qua).
+4. **Kho án mới xong (mục 11.13 "Cào án", 11.18):** graph và test 560 án đã commit. Lượt 4 (`hoi-an`) chạy được 471/560 án trong 12 giờ (mục 11.19: acc 0,30, lỗi chính là thừa điều do liệt kê sai bị cáo); chạy tiếp 89 án bằng cách thêm `results (3)` làm Input. Sau đó `'hoi-an-khongtach'` (lượt 5) ở phiên riêng. Chưa đo truy xuất không LLM trên test mới (`evaluate_retrieval.py` chạy >1 giờ trên CPU, người dùng bỏ qua).
 
 ### 0.5. Cách chạy
 
@@ -1113,6 +1129,25 @@ So trên đúng 132 câu đó (lần 3 cũng chạy 132 câu này nhưng không 
 - Xếp lại: cùng danh sách ứng viên (132/132), Qwen trích đúng 88 → 93 điều; từng câu tốt hơn 7, kém hơn 5, giống 120. Tác dụng nhỏ nhưng là thật (temperature 0).
 - 12 lời gọi vấn đề pháp lý bị cắt ở 512 token (JSON có trích dẫn dài hơn): nâng lên 1.024.
 - Trên 132 câu khó, mọi cấu hình nằm trong 0,29–0,38: graph đưa được ~57% điều chuẩn vào ứng viên, Qwen trích được ~55% số đó.
+
+### 11.19. Kết quả hỏi án lần 4 trên test mới (2026-10-14, `outputs/results (3)/`, chưa xong)
+
+Lượt 4 (như bài báo) bị cắt ở 12 giờ: **471/560 án** (phần 1: 242/280, phần 2: 229/280); `cache_llm.tar.gz` (210 MB) đủ để chạy tiếp. Tốc độ thật ~5.000 lời gọi/giờ/GPU (58.630 + 61.803 lời gọi trong 12 giờ). Gộp: `outputs/case_pipeline_qwen3_8b-q8_0_baibao_lan4_471.json`.
+
+- **Tội acc 0,30 / micro-F1 0,51; điều acc 0,30 / micro-F1 0,50** (bài báo Qwen3-8B CAIL: 0,409 / 0,479).
+- Lỗi theo bước (471 án): đúng hết 138 (29%); **đủ nhưng thừa điều 159 (34%)**; đáp án không vào ứng viên 103 (22%); Auditor bác điều đúng 28 (6%); chọn sai hẳn 35 (7%); thiếu một phần 8.
+- **Nguyên nhân thừa điều = liệt kê bị cáo:** Qwen liệt kê nhiều người ở 350/471 án (TB 2,56/án) trong khi 439/471 án chỉ có 1 tội; mỗi người được đoán riêng rồi lấy hợp. Ở án congbobanan nhiều tên, chỉ 482/978 tên có dấu hiệu là bị cáo trong bản án (còn lại là bị hại, người liên quan, cả "đồng chí …" công an). Gộp lại theo đa số bị cáo trên chính kết quả này cho acc 0,49 (bị cáo đầu tiên 0,50), nhưng đó là chỉnh sau khi xem test. Cách sửa không dựa vào nhãn: lấy tên bị cáo từ phần đầu bản án ("Bị cáo: …", như CAIL có sẵn tên), chỉ dùng LLM liệt kê khi không có.
+- Ứng viên: 402/507 điều đúng (79%) được tìm ra; tuyến án tìm riêng 118 điều, đoán tội riêng 113, cả hai 171; 105 điều không tuyến nào ra, rải rác nhiều tội (không phải do kho thiếu án: mọi điều bị sót đều có ≥5 án trong kho). Khác hỏi–đáp: ở đây tuyến án có đóng góp riêng.
+- 126 câu trả lời bị cắt ở `max_tokens=1024` (không cache).
+
+**Phân tích sâu (2026-10-14, người dùng hỏi vì sao thấp hơn bài báo):**
+- Bài báo (Table 2, Qwen3-8B, đọc lại PDF): LegalGraphRAG CAIL acc 40,9 / F1 52,8; CMDL acc ~58–70 (theo nhóm tội); Qwen3-8B một mình CAIL ~28 acc. Mình: acc 0,30 / F1 0,51 → **F1 gần bằng CAIL, acc thấp 11 điểm vì thừa điều** (acc là khớp nguyên tập).
+- Khác bài báo về dữ liệu: bài báo lọc diễn biến < 1.024 ký tự chữ Hán (TB 655), test 1,72 bị cáo/án do dataset cho sẵn tên; kho 14.049 án dài TB 400 ký tự. Mình: diễn biến trung vị 5.037 ký tự (90/560 án > 10.000), tên bị cáo do Qwen tự liệt kê.
+- **Lỗi code 1 — tóm tắt cụm rỗng:** `qa/pipeline.reranked_cases` ghi danh sách cụm bằng `g.node(c).get('description')`, nhưng node Cluster lưu ở `summary` → Qwen nhận "1. 2. 3. 4. 5." trống. Có từ khi thêm rerank (11.5); ảnh hưởng hỏi án lần 3, 4 (và hỏi–đáp có `--rerank`).
+- **Lỗi 2 — Qwen chép ví dụ `[3,1,2]` của `RERANK_CLUSTERS_PROMPT`:** 1.152/1.206 lượt giữ cụm số 3 và 1 (dựng lại danh sách ứng viên khớp 1.197/1.206 lượt). `RERANK_CASES_PROMPT` cũng có `[3, 1, 2]`; án giữ lại lệch về code3. Hệ quả: 3 án embedding trực tiếp có điều đúng ở 67% lượt, sau rerank còn 36% (mất 428, cứu 50); cụm được chọn có án cùng điều 28%.
+- Từng bước (1.206 lượt bị cáo): Qwen đoán tội ra điều đúng 45%; Auditor nhận 89% điều đúng, 27% điều sai; khi điều đúng đã qua Auditor, Adjudicator chọn trúng 83%.
+- **Lỗi 3 — Adjudicator khi Auditor bác hết:** 165 lượt Auditor bác mọi ứng viên, 163 lượt Adjudicator vẫn nêu điều (169 điều sai); 152/1.238 điều Adjudicator nêu nằm ngoài danh sách ứng viên. Bỏ các lượt đó trên kết quả này cho acc 0,376 (chỉnh sau khi xem test).
+- Ví dụ cbba-1010623 (đáp án 351 xúc phạm Quốc kỳ): 3 án embedding đều 351, Qwen giữ 2 án 133; "bị cáo" thứ hai (Qwen tự thêm) bị Auditor bác hết nhưng Adjudicator vẫn nêu 134, 156, 139, 155 → dự đoán [351, 134, 156, 139, 155].
 
 ## 10. Tham chiếu
 

@@ -2,7 +2,7 @@
 
 Serves:
 - Real-time 7-step LegalGraphRAG Q&A streaming over Server-Sent Events (/api/ask/stream)
-- Instant search & 3-pane Law Document Viewer across all 2,136 articles / 10 legal documents (/api/codes, /api/laws)
+- Instant search & 3-pane Law Document Viewer across all 23 legal documents (2,136 statutory articles + 337 TANDTC guidance nodes) (/api/codes, /api/laws)
 - GPU readiness & automatic warmup against Modal legal-qwen (/api/gpu-status, /api/warmup)
 - Built static SPA frontend (frontend/dist) with CORS enabled for standalone FE hosting too
 """
@@ -18,7 +18,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -134,39 +134,168 @@ DOCUMENT_CATALOG: List[Dict[str, str]] = [
     },
 ]
 
-GUIDANCE_HIGHLIGHTS: List[Dict[str, str]] = [
+# All 14 official TANDTC guidance documents (8 Resolutions/VBHN + 6 Official Letters = 337 entries).
+# The 3 resolutions marked core10="true" complete the 10 lawyer-recommended core texts alongside the 7 core10 statutes above.
+GUIDANCE_HIGHLIGHTS: List[Dict[str, Any]] = [
     {
-        "code": "NQ04",
+        "code": "NQ04_2025",
         "name": "Nghị quyết 04/2025/NQ-HĐTP về tình tiết giảm nhẹ, tăng nặng TNHS",
         "so_hieu": "04/2025/NQ-HĐTP",
         "ngay_ban_hanh": "30/09/2025",
         "loai": "Nghị quyết",
         "status": "Còn hiệu lực",
         "target": "BLHS",
+        "entry_count": 51,
+        "core10": "true",
     },
     {
-        "code": "NQ03",
-        "name": "Nghị quyết 03/2020/NQ-HĐTP về tội phạm tham nhũng, chức vụ",
-        "so_hieu": "03/2020/NQ-HĐTP",
-        "ngay_ban_hanh": "30/12/2020",
+        "code": "VBHN02_2022",
+        "name": "Văn bản hợp nhất 02/VBHN-TANDTC về án treo (hợp nhất NQ 02/2018 & 01/2022)",
+        "so_hieu": "02/VBHN-TANDTC",
+        "ngay_ban_hanh": "07/09/2022",
         "loai": "Nghị quyết",
         "status": "Còn hiệu lực",
         "target": "BLHS",
+        "entry_count": 42,
+        "core10": "false",
     },
     {
-        "code": "NQ02",
+        "code": "NQ03_2024",
+        "name": "Nghị quyết 03/2024/NQ-HĐTP về thời hiệu, miễn/giảm hình phạt, hoãn, tạm đình chỉ",
+        "so_hieu": "03/2024/NQ-HĐTP",
+        "ngay_ban_hanh": "10/06/2024",
+        "loai": "Nghị quyết",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 40,
+        "core10": "false",
+    },
+    {
+        "code": "NQ02_2022",
         "name": "Nghị quyết 02/2022/NQ-HĐTP về bồi thường thiệt hại ngoài hợp đồng",
         "so_hieu": "02/2022/NQ-HĐTP",
         "ngay_ban_hanh": "06/09/2022",
         "loai": "Nghị quyết",
         "status": "Còn hiệu lực",
         "target": "BLDS",
+        "entry_count": 35,
+        "core10": "true",
+    },
+    {
+        "code": "NQ03_2020",
+        "name": "Nghị quyết 03/2020/NQ-HĐTP về tội phạm tham nhũng và chức vụ",
+        "so_hieu": "03/2020/NQ-HĐTP",
+        "ngay_ban_hanh": "30/12/2020",
+        "loai": "Nghị quyết",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 31,
+        "core10": "true",
+    },
+    {
+        "code": "NQ06_2019",
+        "name": "Nghị quyết 06/2019/NQ-HĐTP về xâm hại tình dục người dưới 18 tuổi",
+        "so_hieu": "06/2019/NQ-HĐTP",
+        "ngay_ban_hanh": "01/10/2019",
+        "loai": "Nghị quyết",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 31,
+        "core10": "false",
+    },
+    {
+        "code": "NQ02_2019",
+        "name": "Nghị quyết 02/2019/NQ-HĐTP về tội mua bán người (Điều 150, 151 BLHS)",
+        "so_hieu": "02/2019/NQ-HĐTP",
+        "ngay_ban_hanh": "11/01/2019",
+        "loai": "Nghị quyết",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 24,
+        "core10": "false",
+    },
+    {
+        "code": "NQ03_2025",
+        "name": "Nghị quyết 03/2025/NQ-HĐTP về chuyển tử hình thành tù chung thân (Luật 86/2025)",
+        "so_hieu": "03/2025/NQ-HĐTP",
+        "ngay_ban_hanh": "30/09/2025",
+        "loai": "Nghị quyết",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 22,
+        "core10": "false",
+    },
+    {
+        "code": "CV250_2026",
+        "name": "Công văn 250/TANDTC-PC giải đáp vướng mắc nghiệp vụ hình sự & TTHS",
+        "so_hieu": "250/TANDTC-PC",
+        "ngay_ban_hanh": "28/04/2026",
+        "loai": "Công văn",
+        "status": "Còn hiệu lực",
+        "target": "BLHS · BLTTHS",
+        "entry_count": 20,
+        "core10": "false",
+    },
+    {
+        "code": "CV89_2020",
+        "name": "Công văn 89/TANDTC-PC giải đáp vướng mắc hình sự và tố tụng hình sự",
+        "so_hieu": "89/TANDTC-PC",
+        "ngay_ban_hanh": "30/06/2020",
+        "loai": "Công văn",
+        "status": "Còn hiệu lực",
+        "target": "BLHS · BLTTHS",
+        "entry_count": 14,
+        "core10": "false",
+    },
+    {
+        "code": "CV163_2024",
+        "name": "Công văn 163/TANDTC-PC giải đáp một số vướng mắc trong xét xử hình sự",
+        "so_hieu": "163/TANDTC-PC",
+        "ngay_ban_hanh": "10/09/2024",
+        "loai": "Công văn",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 9,
+        "core10": "false",
+    },
+    {
+        "code": "CV196_2023",
+        "name": "Công văn 196/TANDTC-PC giải đáp vướng mắc về hình sự và tố tụng hình sự",
+        "so_hieu": "196/TANDTC-PC",
+        "ngay_ban_hanh": "03/10/2023",
+        "loai": "Công văn",
+        "status": "Còn hiệu lực",
+        "target": "BLHS · BLTTHS",
+        "entry_count": 8,
+        "core10": "false",
+    },
+    {
+        "code": "CV64_2019",
+        "name": "Công văn 64/TANDTC-PC giải đáp nghiệp vụ (phân biệt dân sự – hình sự...)",
+        "so_hieu": "64/TANDTC-PC",
+        "ngay_ban_hanh": "03/04/2019",
+        "loai": "Công văn",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 8,
+        "core10": "false",
+    },
+    {
+        "code": "CV01_2026",
+        "name": "Công văn 01/TANDTC-PC về dao có tính sát thương cao (Luật Vũ khí 2024)",
+        "so_hieu": "01/TANDTC-PC",
+        "ngay_ban_hanh": "05/01/2026",
+        "loai": "Công văn",
+        "status": "Còn hiệu lực",
+        "target": "BLHS",
+        "entry_count": 2,
+        "core10": "false",
     },
 ]
 
 UPDATED_BENCHMARK = list(BENCHMARK_SUMMARY) + [
     {
-        "Phiên bản": "Qwen3.6-35B-A3B (v4_clean — 10 văn bản, 0 rule if)",
+        "Phiên bản": "Qwen3.6-35B-A3B (v4 — 23 văn bản, 0 rule Hop-2)",
         "Đạt (ok)": 82,
         "Cần hỏi": 19,
         "Sai (not)": 5,
@@ -247,13 +376,12 @@ class _AppState:
         return self._embed_fn
 
     def preload(self) -> None:
-        from vn_legal_graph.qa.pipeline import general_title_index, guidance_index
+        from vn_legal_graph.qa.pipeline import general_title_index
 
         g = self.get_graph()
         embed = self.get_embed()
-        # Warm both in-memory vector indexes at startup (backed by Modal Volume cache)
-        # so Step 2 never pays a cold CPU embedding penalty during a live user query.
-        guidance_index(g, embed)
+        # Guidance vectors are pre-computed statically in hierargraph.pkl;
+        # warm only the general-title index at startup.
         general_title_index(g, embed)
 
 
@@ -287,6 +415,53 @@ def _ui_settings() -> UISettings:
     return s
 
 
+# ---- Admin review queue for the ontology checks (scripts/build_ontology.py) ----
+# Reading is open; recording a decision needs the ADMIN_TOKEN environment
+# variable on the server and the same value in the X-Admin-Token header (no
+# token set = decisions disabled). Decisions are only recorded; the graph is
+# changed by rebuilding it, never by this endpoint.
+ONTOLOGY_DIR = ROOT / "outputs" / "ontology"
+
+
+class ReviewDecision(BaseModel):
+    index: int = Field(..., ge=0)
+    quyet_dinh: str = Field(..., pattern="^(duyet|tu_choi|can_sua)$")
+    ghi_chu: str = Field(default="", max_length=1000)
+
+
+def _review_queue() -> List[Dict[str, Any]]:
+    path = ONTOLOGY_DIR / "validation_report.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def _review_decisions() -> Dict[str, Any]:
+    path = ONTOLOGY_DIR / "review_decisions.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+@app.get("/api/admin/review")
+def api_admin_review() -> Dict[str, Any]:
+    queue, decided = _review_queue(), _review_decisions()
+    return {"items": [{**it, "index": i, "quyet_dinh": decided.get(str(i))} for i, it in enumerate(queue)],
+            "con_cho": sum(1 for i in range(len(queue)) if str(i) not in decided)}
+
+
+@app.post("/api/admin/review")
+def api_admin_decide(req: ReviewDecision, x_admin_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    token = os.environ.get("ADMIN_TOKEN", "")
+    if not token or x_admin_token != token:
+        raise HTTPException(status_code=403, detail="admin token required")
+    queue = _review_queue()
+    if req.index >= len(queue):
+        raise HTTPException(status_code=404, detail="no such item")
+    decided = _review_decisions()
+    decided[str(req.index)] = {"quyet_dinh": req.quyet_dinh, "ghi_chu": req.ghi_chu,
+                               "thoi_gian": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    ONTOLOGY_DIR.mkdir(parents=True, exist_ok=True)
+    (ONTOLOGY_DIR / "review_decisions.json").write_text(json.dumps(decided, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True, "index": req.index}
+
+
 @app.get("/api/health")
 def api_health() -> Dict[str, Any]:
     g = state.get_graph()
@@ -297,15 +472,18 @@ def api_health() -> Dict[str, Any]:
         counts[c] = counts.get(c, 0) + 1
         guid_total += len(guidance_items(g, nid))
     s = _ui_settings()
+    st_info = g.stats()
     return {
         "ok": True,
         "model": s.model,
         "nodes": {
             "law": len(g.nodes_of("Law")),
+            "guidance": len(g.nodes_of("Guidance")),
             "crime": len(g.nodes_of("Crime")),
             "case": len(g.nodes_of("Case")),
             "cluster": len(g.nodes_of("Cluster")),
         },
+        "edges": st_info.get("edges", {}),
         "law_counts": counts,
         "guidance_attachments": guid_total,
     }
@@ -341,7 +519,16 @@ def api_codes() -> Dict[str, Any]:
         c = str(g.node(nid).get("bo_luat", "BLHS")).upper()
         counts[c] = counts.get(c, 0) + 1
     docs = [{**d, "article_count": counts.get(d["code"], 0)} for d in DOCUMENT_CATALOG]
-    return {"documents": docs, "guidance": GUIDANCE_HIGHLIGHTS}
+    return {
+        "documents": docs,
+        "guidance": GUIDANCE_HIGHLIGHTS,
+        "summary": {
+            "total_documents": len(docs) + len(GUIDANCE_HIGHLIGHTS),
+            "statutory_count": len(docs),
+            "guidance_count": len(GUIDANCE_HIGHLIGHTS),
+            "guidance_entries": sum(int(g.get("entry_count", 0)) for g in GUIDANCE_HIGHLIGHTS),
+        },
+    }
 
 
 @app.get("/api/laws")

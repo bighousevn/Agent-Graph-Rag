@@ -1,0 +1,420 @@
+[
+ {
+  "id": "IRAC-1-001",
+  "nhom": 1,
+  "nguon": {
+   "loai": "luat_su",
+   "ma": "5495",
+   "url": "https://luatvietnam.vn/luat-su-tu-van/dan-dung-bat-coc-de-tong-tien-thi-pham-toi-gi-138433-faqs.html"
+  },
+  "tinh_huong": "Ngày 25/5/2021, tôi thỏa thuận với anh A để anh A đóng giả bắt cóc tôi nhằm đòi tiền chuộc từ ba mẹ tôi. Ngày 26/5/2021, anh A bị công an bắt và bị viện kiểm sát truy tố về tội bắt cóc nhằm chiếm đoạt tài sản.",
+  "cau_hoi": "Viện kiểm sát truy tố anh A về tội bắt cóc nhằm chiếm đoạt tài sản là đúng hay sai? Tôi có phải chịu trách nhiệm gì không?",
+  "I": "Người \"bị bắt cóc\" đồng ý và cùng dàn dựng thì hành vi đòi tiền chuộc là tội bắt cóc nhằm chiếm đoạt tài sản hay tội cưỡng đoạt tài sản; người dàn dựng có là đồng phạm không.",
+  "R": "Điều 169 khoản 1 BLHS (bắt cóc người khác làm con tin nhằm chiếm đoạt tài sản); Điều 170 khoản 1 BLHS (đe dọa sẽ dùng vũ lực hoặc thủ đoạn khác uy hiếp tinh thần nhằm chiếm đoạt tài sản); Điều 17 BLHS (đồng phạm).",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "169",
+    "khoan": "1",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "170",
+    "khoan": "1",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "17",
+    "khoan": "3",
+    "diem": ""
+   }
+  ],
+  "A": "Người hỏi tự nguyện và là người bàn bạc, nên không có việc bắt giữ người trái ý muốn để làm con tin: thiếu hành vi khách quan của Điều 169. Ba mẹ người hỏi bị uy hiếp tinh thần để đưa tiền, khớp dấu hiệu của Điều 170. Người hỏi là người chủ mưu nên cùng chịu trách nhiệm với vai trò đồng phạm.",
+  "C": "Truy tố anh A theo Điều 169 là chưa phù hợp; có dấu hiệu tội cưỡng đoạt tài sản (Điều 170). Người hỏi cũng bị xử lý về tội này với vai trò chủ mưu.",
+  "can_kiem_tra": [
+   "Điều 17 do người soạn thêm vào; luật sư chỉ nói người hỏi là \"người cầm đầu, chủ mưu\", không nêu số điều."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-1-002",
+  "nhom": 1,
+  "nguon": {
+   "loai": "luat_su",
+   "ma": "12853",
+   "url": "https://luatvietnam.vn/luat-su-tu-van/pha-ket-sat-de-lay-trom-tai-san-co-bi-xu-ly-ca-2-toi-khong-151501-faqs.html"
+  },
+  "tinh_huong": "Hàng xóm của tôi bị một người hàng xóm khác đột nhập vào nhà, phá két sắt và lấy trộm khoảng 10 chỉ vàng và hơn 500 triệu đồng.",
+  "cau_hoi": "Người phá két sắt lấy tiền bị truy cứu một tội trộm cắp tài sản hay cả tội hủy hoại tài sản của người khác?",
+  "I": "Phá két sắt để lấy trộm thì hành vi phá két là thủ đoạn của tội trộm cắp hay cấu thành thêm tội hủy hoại tài sản.",
+  "R": "Điều 173 BLHS (trộm cắp tài sản; khoản 4 điểm a: chiếm đoạt từ 500.000.000 đồng trở lên); Điều 178 BLHS (hủy hoại tài sản của người khác); mục 2 Công văn 163/TANDTC-PC.",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "173",
+    "khoan": "4",
+    "diem": "a"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "178",
+    "khoan": "1",
+    "diem": ""
+   }
+  ],
+  "A": "Người này nhằm mục đích trộm cắp nhưng buộc phải nhận thức được phá két là hủy hoại tài sản của người khác, nên hai hành vi xâm hại được xem xét riêng. Số tiền trên 500 triệu đồng cùng 10 chỉ vàng đưa hành vi trộm cắp vào khoản 4 Điều 173.",
+  "C": "Bị truy cứu cả hai tội: trộm cắp tài sản (Điều 173) và hủy hoại tài sản (Điều 178).",
+  "can_kiem_tra": [
+   "Điều 178 đòi tài sản bị hủy hoại trị giá từ 2.000.000 đồng (hoặc thuộc trường hợp a–đ khoản 1). Câu hỏi không nêu giá trị két; luật sư không nhắc điều kiện này.",
+   "Khoản 4 điểm a Điều 173 do người soạn suy từ số tiền; luật sư chỉ trích Điều 173."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-2-001",
+  "nhom": 2,
+  "nguon": {
+   "loai": "luat_su",
+   "ma": "10465",
+   "url": "https://luatvietnam.vn/luat-su-tu-van/-pham-toi-giet-nguoi-di-tu-bao-nhieu-nam-149060-faqs.html"
+  },
+  "tinh_huong": "Em trai tôi bị kết án về hành vi cố ý gây thương tích và đang được hưởng án treo. Trong thời gian hưởng án treo, em tôi đi chơi, xảy ra mâu thuẫn với nhóm bạn và dùng dao đâm chết 1 người.",
+  "cau_hoi": "Em tôi có bị tử hình không? Án treo trước đó được xử lý thế nào?",
+  "I": "Tội danh và khung hình phạt của hành vi đâm chết người; hậu quả của việc phạm tội mới trong thời gian thử thách của án treo; có tình tiết tái phạm không.",
+  "R": "Điều 65 khoản 5 và Điều 56 khoản 2 BLHS (phạm tội mới trong thời gian thử thách, tổng hợp hình phạt); Điều 53 khoản 1 và Điều 52 khoản 1 điểm h BLHS (tái phạm); Điều 123 BLHS (giết người); Điều 134 khoản 4 điểm a BLHS (cố ý gây thương tích làm chết người); Điều 40 khoản 2 BLHS (không áp dụng tử hình).",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "65",
+    "khoan": "5",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "56",
+    "khoan": "2",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "53",
+    "khoan": "1",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "52",
+    "khoan": "1",
+    "diem": "h"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "123",
+    "khoan": "",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "134",
+    "khoan": "4",
+    "diem": "a"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "40",
+    "khoan": "2",
+    "diem": ""
+   }
+  ],
+  "A": "Phạm tội mới trong thời gian thử thách nên tòa buộc chấp hành hình phạt của bản án trước và tổng hợp với hình phạt mới. Bản án cũ chưa được xóa án tích và tội mới do cố ý nên là tái phạm. Tội danh tùy ý thức chủ quan: nếu nhằm tước đoạt tính mạng thì là giết người (khoản 1: 12–20 năm, chung thân hoặc tử hình; khoản 2: 7–15 năm); nếu chỉ cố ý gây thương tích dẫn đến chết người thì khung 7–14 năm.",
+  "C": "Có thể bị tử hình nếu bị kết tội giết người theo khoản 1 Điều 123 và không thuộc trường hợp loại trừ ở khoản 2 Điều 40; nếu là khoản 2 Điều 123 hoặc cố ý gây thương tích làm chết người thì không có tử hình. Trong mọi trường hợp, án treo bị chuyển thành chấp hành hình phạt tù và cộng với hình phạt mới.",
+  "can_kiem_tra": [
+   "Thiếu tuổi của em trai và diễn biến lúc đâm. Đáp án là kết luận có điều kiện, cách chấm C cần chấp nhận câu trả lời chia trường hợp.",
+   "Điều 56 khoản 2 do người soạn thêm theo chỉ dẫn ở khoản 5 Điều 65."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-2-002",
+  "nhom": 2,
+  "nguon": {
+   "loai": "luat_su",
+   "ma": "7614",
+   "url": "https://luatvietnam.vn/luat-su-tu-van/giet-phu-nu-mang-thai-doi-co-bi-coi-la-giet-hai-nguoi-tro-len-khong-144625-faqs.html"
+  },
+  "tinh_huong": "Anh chị tôi có mâu thuẫn đất đai với ông C. Trong một lần cãi vã, ông C cầm dao mổ lợn đâm nhiều nhát vào tay anh tôi. Chị tôi ra can thì bị đâm vào lưng và tử vong tại chỗ do mất máu. Khi đó chị đang mang thai đôi, cả ba mẹ con đều không qua khỏi.",
+  "cau_hoi": "Ông C có bị coi là giết từ hai người trở lên không? Mức phạt ông C phải chịu là gì?",
+  "I": "Giết người đang mang thai có thuộc trường hợp \"giết 02 người trở lên\" không, hay là tình tiết định khung hoặc tăng nặng về phụ nữ có thai.",
+  "R": "Điều 123 khoản 1 điểm c BLHS (giết phụ nữ mà biết là có thai); Điều 52 khoản 1 điểm i BLHS (phạm tội đối với phụ nữ có thai); Điều 52 khoản 2 BLHS (tình tiết đã định khung thì không tính là tăng nặng); mục 2 Nghị quyết 01/2006/NQ-HĐTP.",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "123",
+    "khoan": "1",
+    "diem": "c"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "52",
+    "khoan": "1",
+    "diem": "i"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "52",
+    "khoan": "2",
+    "diem": ""
+   }
+  ],
+  "A": "Hành vi với người mang thai được luật quy định riêng, không tính thai nhi thành người thứ hai. Nếu ông C biết chị đang mang thai thì áp dụng điểm c khoản 1 Điều 123 và không cộng thêm tình tiết tăng nặng. Nếu không biết thì không áp dụng điểm c, nhưng vẫn có tình tiết tăng nặng phạm tội đối với phụ nữ có thai vì lỗi cố ý. Phải làm rõ ông C có ý thức tước đoạt tính mạng hay không để xác định tội giết người.",
+  "C": "Không bị coi là giết 02 người trở lên. Nếu là tội giết người và biết nạn nhân có thai: 12–20 năm tù, chung thân hoặc tử hình (khoản 1 Điều 123).",
+  "can_kiem_tra": [
+   "Nghị quyết 01/2006/NQ-HĐTP hướng dẫn BLHS 1999; cần xác nhận hiện còn được áp dụng.",
+   "Luật sư không nêu khung khi ông C không biết nạn nhân có thai và không có tình tiết khác của khoản 1 (khi đó là khoản 2: 7–15 năm)."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-3-001",
+  "nhom": 3,
+  "nguon": {
+   "loai": "ban_an",
+   "ma": "2106182",
+   "tep": "data/raw/congbobanan/txt/2106182.txt"
+  },
+  "tinh_huong": "Tháng 02/2003, bà P (sống ở Trung Quốc) bàn với con trai và con dâu đưa phụ nữ Việt Nam sang bán cho bà. Hai người này hai lần lừa đưa tổng cộng 3 phụ nữ từ Hải Phòng sang Trung Quốc giao cho bà P lấy 11.000 nhân dân tệ. Con trai và con dâu đã bị xét xử năm 2004 về tội \"Mua bán phụ nữ\" theo Điều 119 BLHS 1999. Bà P bỏ trốn, có quyết định truy nã, đến ngày 21/10/2025 bị bắt; lúc này bà đã trên 70 tuổi và thành khẩn khai báo.",
+  "cau_hoi": "Sau hơn 20 năm bà P có còn bị truy cứu không? Áp dụng Bộ luật Hình sự 1999 hay Bộ luật Hình sự 2015, tội gì và khoản nào?",
+  "I": "Còn thời hiệu truy cứu không khi người phạm tội bỏ trốn và có quyết định truy nã; luật nào áp dụng cho hành vi năm 2003 được xét xử sau khi BLHS 2015 có hiệu lực.",
+  "R": "Điều 27 khoản 3 BLHS (trốn tránh và đã có quyết định truy nã thì thời hiệu tính lại từ khi ra đầu thú hoặc bị bắt); Điều 7 BLHS (hiệu lực về thời gian, quy định có lợi); Điều 150 khoản 2 điểm d, đ, e BLHS (mua bán người); Điều 51 khoản 1 điểm s, o BLHS.",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "27",
+    "khoan": "3",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "7",
+    "khoan": "3",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "150",
+    "khoan": "2",
+    "diem": "d"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "150",
+    "khoan": "2",
+    "diem": "đ"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "150",
+    "khoan": "2",
+    "diem": "e"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "51",
+    "khoan": "1",
+    "diem": "s"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "51",
+    "khoan": "1",
+    "diem": "o"
+   }
+  ],
+  "A": "Bà P bỏ trốn và đã có quyết định truy nã nên thời hiệu tính lại từ ngày bị bắt, vẫn còn. Hành vi năm 2003 thuộc thời điểm BLHS 1999 có hiệu lực; tòa xác định Điều 150 BLHS 2015 có khung nhẹ hơn nên áp dụng theo nguyên tắc có lợi. Đưa nạn nhân ra khỏi biên giới, đối với 3 người, phạm tội 2 lần khớp điểm d, đ, e khoản 2.",
+  "C": "Vẫn bị truy cứu; phạm tội \"Mua bán người\" theo điểm d, đ, e khoản 2 Điều 150 BLHS 2015, khung 8–15 năm tù. Tòa tuyên 10 năm tù.",
+  "can_kiem_tra": [
+   "Các tòa chưa thống nhất: bản án 1933914 so mức khởi điểm (5 năm ở khoản 2 Điều 119 BLHS 1999, 8 năm ở khoản 2 Điều 150 BLHS 2015) và chọn BLHS 1999 vì có lợi hơn. Người duyệt cần chọn một cách hiểu hoặc chấp nhận cả hai.",
+   "Bản án không bàn về thời hiệu; phần Điều 27 khoản 3 do người soạn thêm.",
+   "Điều 119 BLHS 1999 không có trong đồ thị."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-3-002",
+  "nhom": 3,
+  "nguon": {
+   "loai": "ban_an",
+   "ma": "2061445",
+   "tep": "data/raw/congbobanan/txt/2061445.txt"
+  },
+  "tinh_huong": "Tháng 02/2025, anh T dùng cưa máy và thuê 5 người (nói dối là phát nương nhà mình) chặt phá rừng sản xuất để trồng cà phê. Ngày 12/5/2025 tổ công tác phát hiện. Diện tích rừng sản xuất bị phá là 6.726 m2. Vụ án được truy tố tháng 12/2025, sau khi Luật số 86/2025/QH15 sửa Bộ luật Hình sự có hiệu lực từ 01/7/2025.",
+  "cau_hoi": "Anh T phạm tội gì và áp dụng quy định trước hay sau lần sửa đổi năm 2025?",
+  "I": "Hành vi xảy ra trước 01/7/2025 nhưng xét xử sau ngày đó thì áp dụng bản nào của Điều 243; phá 6.726 m2 rừng sản xuất có đủ định lượng cấu thành tội hủy hoại rừng không.",
+  "R": "Điều 7 khoản 1 và khoản 2 BLHS (áp dụng luật tại thời điểm phạm tội; không áp dụng hình phạt nặng hơn cho hành vi trước đó); Điều 4 Luật số 86/2025/QH15; Điều 243 khoản 1 điểm b BLHS (rừng sản xuất từ 5.000 m2 đến dưới 10.000 m2).",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "7",
+    "khoan": "1",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "7",
+    "khoan": "2",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "243",
+    "khoan": "1",
+    "diem": "b"
+   }
+  ],
+  "A": "6.726 m2 rừng sản xuất nằm trong khoảng 5.000 đến dưới 10.000 m2 nên đủ định lượng của điểm b khoản 1. Hành vi thực hiện tháng 02/2025, trước ngày luật sửa đổi có hiệu lực; tòa xác định quy định trước sửa đổi có lợi hơn cho bị cáo nên áp dụng BLHS 2015 sửa đổi năm 2017.",
+  "C": "Phạm tội \"Hủy hoại rừng\" theo điểm b khoản 1 Điều 243 BLHS 2015 (sửa đổi 2017), theo quy định trước ngày 01/7/2025. Tòa tuyên 20 tháng cải tạo không giam giữ.",
+  "can_kiem_tra": [
+   "Đồ thị chỉ có Điều 243 bản hiện hành (phạt tiền 100 triệu – 1 tỷ đồng). Cần đối chiếu mức phạt trước 01/7/2025 trong bản BLHS cũ.",
+   "Bản án chỉ dẫn Điều 4 luật sửa đổi; phần Điều 7 BLHS do người soạn thêm."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-4-001",
+  "nhom": 4,
+  "nguon": {
+   "loai": "ban_an",
+   "ma": "2249887",
+   "tep": "data/raw/congbobanan/txt/2249887.txt"
+  },
+  "tinh_huong": "Anh H1 nợ Q 300.000 đồng, Q đòi nhiều lần không được. Ngày 26/6/2025, Q mang theo dao bấm khi đi chơi bi-a cùng nhóm bạn có H1. Khi về, H1 không chịu trả tiền bàn để trừ nợ và bỏ đi. Q đuổi theo, đấm H1, rồi đâm 1 nhát vào lưng trái làm thủng màng phổi, đâm tiếp 2 nhát thì H1 đỡ được; mọi người can ngăn. H1 được cấp cứu kịp thời, tổn thương cơ thể 8%. Q ra đầu thú, thành khẩn khai báo, gia đình bồi thường 29 triệu đồng và H1 xin không xử lý hình sự.",
+  "cau_hoi": "Tổn thương chỉ 8% thì Q bị xử tội cố ý gây thương tích hay giết người? Hình phạt được quyết định thế nào khi nạn nhân không chết?",
+  "I": "Đâm vào vùng trọng yếu nhưng nạn nhân không chết là giết người chưa đạt hay cố ý gây thương tích; mức hình phạt khi phạm tội chưa đạt và có nhiều tình tiết giảm nhẹ.",
+  "R": "Điều 123 khoản 1 điểm n BLHS (giết người có tính chất côn đồ); Điều 15 và Điều 57 khoản 1, khoản 3 BLHS (phạm tội chưa đạt); Điều 51 khoản 1 điểm b, s và khoản 2 BLHS; Điều 54 khoản 1 BLHS (dưới mức thấp nhất của khung).",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "123",
+    "khoan": "1",
+    "diem": "n"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "15",
+    "khoan": "",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "57",
+    "khoan": "3",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "51",
+    "khoan": "1",
+    "diem": "b"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "51",
+    "khoan": "1",
+    "diem": "s"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "51",
+    "khoan": "2",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "54",
+    "khoan": "1",
+    "diem": ""
+   }
+  ],
+  "A": "Q dùng dao nhọn đâm vào lưng, thấu khoang màng phổi, không cấp cứu kịp thời có thể nguy hiểm đến tính mạng; nạn nhân không chết là do được cứu, ngoài ý muốn của Q, nên là giết người chưa đạt dù tổn thương chỉ 8%. Đâm người vì khoản nợ nhỏ là có tính chất côn đồ. Khung là 12–20 năm, chung thân hoặc tử hình; phạm tội chưa đạt thì phạt tù không quá 20 năm. Có từ hai tình tiết giảm nhẹ ở khoản 1 Điều 51 nên được xử dưới mức thấp nhất của khung, trong khung liền kề nhẹ hơn (7–15 năm).",
+  "C": "Phạm tội giết người (chưa đạt) theo điểm n khoản 1 Điều 123, không phải cố ý gây thương tích; việc bị hại xin không xử lý không làm chấm dứt vụ án. Tòa tuyên 7 năm 6 tháng tù.",
+  "can_kiem_tra": [
+   "Câu \"bị hại xin không xử lý không làm chấm dứt vụ án\" do người soạn thêm (Điều 155 BLTTHS không gồm Điều 123 BLHS)."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ },
+ {
+  "id": "IRAC-4-002",
+  "nhom": 4,
+  "nguon": {
+   "loai": "ban_an",
+   "ma": "2250708",
+   "tep": "data/raw/congbobanan/txt/2250708.txt"
+  },
+  "tinh_huong": "Từ đầu tháng 8 đến ngày 06/9/2023, Q nhận tiền tổ chức đưa người Trung Quốc nhập cảnh trái phép và thuê nhiều người, mỗi người một việc: đón khách trên biển, dẫn lên bờ, chở vào thành phố. L1 được Q gọi điện thuê đi xe máy dọc đường để cảnh giới lực lượng chức năng, không bàn bạc với những người khác. L1 tham gia 3 lần, nhận tổng cộng 2.500.000 đồng, chưa có tiền án, thành khẩn khai báo.",
+  "cau_hoi": "L1 chỉ đi cảnh giới thì có phạm tội không, vai trò gì? Có bị coi là phạm tội có tổ chức không, và có được xử dưới khung không?",
+  "I": "Người cảnh giới có là đồng phạm không và với vai trò gì; có tình tiết phạm tội có tổ chức không; điều kiện quyết định hình phạt dưới khung cho người giúp sức.",
+  "R": "Điều 348 khoản 2 điểm b BLHS (tổ chức cho người khác nhập cảnh trái phép, phạm tội 02 lần trở lên); Điều 17 và Điều 58 BLHS (đồng phạm); Điều 52 khoản 1 điểm a BLHS (phạm tội có tổ chức); Điều 51 khoản 1 điểm s BLHS; Điều 54 khoản 2 BLHS.",
+  "dieu_luat": [
+   {
+    "luat": "BLHS",
+    "dieu": "348",
+    "khoan": "2",
+    "diem": "b"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "17",
+    "khoan": "3",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "58",
+    "khoan": "",
+    "diem": ""
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "52",
+    "khoan": "1",
+    "diem": "a"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "51",
+    "khoan": "1",
+    "diem": "s"
+   },
+   {
+    "luat": "BLHS",
+    "dieu": "54",
+    "khoan": "2",
+    "diem": ""
+   }
+  ],
+  "A": "L1 biết mục đích và cố ý cảnh giới để việc đưa người trót lọt, tạo điều kiện cho Q phạm tội, nên là đồng phạm với vai trò giúp sức. Tham gia 3 lần nên thuộc điểm b khoản 2. L1 chỉ được Q gọi làm việc cụ thể, không có câu kết chặt chẽ với những người khác, nên là đồng phạm giản đơn, không áp dụng tình tiết phạm tội có tổ chức. Phạm tội lần đầu, giúp sức với vai trò hạn chế nên đủ điều kiện khoản 2 Điều 54.",
+  "C": "Có. L1 phạm tội \"Tổ chức cho người khác nhập cảnh trái phép\" theo điểm b khoản 2 Điều 348 (khung 5–10 năm) với vai trò giúp sức, không bị áp dụng tình tiết có tổ chức, được xem xét hình phạt dưới mức thấp nhất của khung.",
+  "can_kiem_tra": [
+   "Nhận định của tòa vừa gọi L1 là người \"giúp sức\" vừa có chỗ viết là \"người thực hành\"; đáp án chọn giúp sức theo đoạn phân vai trò và việc áp dụng khoản 2 Điều 54."
+  ],
+  "trang_thai": "nhap",
+  "nguoi_soan": "AI",
+  "nguoi_duyet": ""
+ }
+]

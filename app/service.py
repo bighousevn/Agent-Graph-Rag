@@ -44,13 +44,17 @@ STEPS_REASONING = [
     ("tim_dieu", "Bước 2 · Tìm điều luật từ 4 hướng (Vòng 1)"),
     ("tham_dinh", "Bước 3 · Sàng lọc điều kiện từng điều"),
     ("hop2", "Bước 4 · Rà soát lỗ hổng & mở rộng trên đồ thị (Vòng 2)"),
-    ("symbolic", "Bước 5 · Kiểm tra số liệu & quy tắc cứng"),
+    ("symbolic", "Bước 5 · Suy luận ký hiệu theo luật phần chung & lộ trình chứng minh"),
     ("tra_loi", "Bước 6 · Suy luận theo chuẩn luật sư (IRAC) & viết câu trả lời"),
     ("cove", "Bước 7 · Hậu kiểm 2 tầng & kiểm chứng độc lập (CoVe)"),
 ]
 
 REASONING_MODE_LABELS = {
     "full": "Đầy đủ v3 (Đồ thị vòng 2 + Quy tắc cứng + Suy luận IRAC + Kiểm chứng CoVe)",
+    "full_ky_hieu": "Đầy đủ + bộ máy suy luận ký hiệu (luật phần chung, lộ trình chứng minh)",
+    "full_tu_van": "Đầy đủ + phiếu yếu tố & tìm luật theo bản nháp (kiểu JurisMA)",
+    "full_l4l": "Đầy đủ + kiểm tra hình thức kiểu L4L (hai bên trích dữ kiện, bộ giải Z3, lộ trình chứng minh)",
+    "full_l4l_tu_van": "Đầy đủ + L4L + phiếu yếu tố & tìm luật theo bản nháp (hệ chính của khóa luận)",
     "m1_m2_m3": "Suy luận nhanh (Đồ thị vòng 2 + Quy tắc cứng + IRAC, bỏ CoVe)",
     "m1_m2": "Chỉ mở rộng đồ thị (PPR + rà soát vòng 2)",
     "v2": "Cơ bản v2 (truy xuất 1 vòng, không tầng suy luận mới)",
@@ -114,7 +118,10 @@ def steps_for_mode(reasoning_mode: str) -> List[Tuple[str, str]]:
               ("tham_dinh", STEPS_REASONING[2][1])]
     if preset.get("use_adaptive_hop2") or preset.get("use_ppr_links"):
         active.append(STEPS_REASONING[3])
-    if preset.get("use_symbolic"):
+    # The symbolic step runs only with the development rules (pipeline DEFAULTS["dev_rules"]).
+    from vn_legal_graph.qa.pipeline import DEFAULTS as _QA_DEFAULTS
+
+    if preset.get("symbolic_engine") or preset.get("l4l_engine") or (preset.get("use_symbolic") and preset.get("dev_rules", _QA_DEFAULTS["dev_rules"])):
         active.append(STEPS_REASONING[4])
     active.append(STEPS_REASONING[5])
     if preset.get("use_cove_verifier"):
@@ -272,6 +279,7 @@ def shape_trace(g: HierarGraph, trace: Dict, seconds: float = 0.0, reasoning_mod
         "irac": irac,
         "hop2": trace.get("hop2"),
         "symbolic": trace.get("kiem_chung_so_lieu") or [],
+        "proof": trace.get("suy_luan_ky_hieu"),
         "cove": trace.get("cove_verifier"),
         "reasoning_mode": reasoning_mode,
         "parse_error": bool(trace.get("tra_loi_loi")),

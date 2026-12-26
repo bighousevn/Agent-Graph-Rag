@@ -32,9 +32,9 @@ MODEL = "qwen3.6:35b-a3b"
 OLLAMA_VERSION = "0.40.16"  # latest release on 2026-11-21 (0.40.5 predates Qwen3.6)
 PORT = 11434
 GPU = "A100-80GB"  # 80 GB (fallback when L40S capacity is queued; faster HBM2e bandwidth)
-PARALLEL = 8  # concurrent requests one A100-80GB GPU answers at once (parallelizes Step 2/3 for ~5s SLA)
+PARALLEL = 8  # concurrent requests one A100-80GB GPU answers at once (pass --shards 1 for single-stream)
 SCALEDOWN_SECONDS = 120
-MAX_CONTAINERS = 1  # cost cap: one GPU at a time; it serves PARALLEL requests
+MAX_CONTAINERS = 1  # cost cap: one GPU at a time
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -43,9 +43,9 @@ image = (
     .env({
         "OLLAMA_HOST": f"0.0.0.0:{PORT}",
         "OLLAMA_MODELS": "/models",
-        "OLLAMA_CONTEXT_LENGTH": "16384",
+        "OLLAMA_CONTEXT_LENGTH": "24576",
         "OLLAMA_FLASH_ATTENTION": "1",
-        "OLLAMA_KV_CACHE_TYPE": "q8_0",
+        "OLLAMA_KV_CACHE_TYPE": "f16",
         "OLLAMA_KEEP_ALIVE": "-1",
         "OLLAMA_NUM_PARALLEL": str(PARALLEL),
     })

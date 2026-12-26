@@ -8,15 +8,15 @@ against the database instead of outputs/hierargraph.pkl.
     python scripts/run_qa_pilot.py --backend neo4j ...
 
 Model:
-- one label per node type (:Law, :Crime, :Case, :Cluster), plus :Node on
+- one label per node type (:Law, :Crime, :Guidance, :Case, :Cluster), plus :Node on
   every node for the unique `id` constraint;
 - properties as stored in the graph; values Neo4j cannot hold (lists of
   maps such as related_laws, nested dicts) are JSON strings in
   `<name>__json` and decoded back by `Neo4jGraph.node`;
 - `embedding`: the L2-normalised vector, with a cosine vector index per
-  label;
-- relationships typed by relation (RELATED_CRIME, RELATES_TO_LAW,
-  SIMILAR_TO, BELONGS_TO) with their attributes.
+  label (including `guidance_embedding` for static :Guidance nodes);
+- relationships typed by relation (RELATED_CRIME, REFERS_TO, LEGAL_DEP,
+  INTERPRETS, RELATES_TO_LAW, SIMILAR_TO, BELONGS_TO) with their attributes.
 
 `search` is exact by default: vector.similarity.cosine over every node of
 the label, like HierarGraph.search (1,117 Law nodes: a few ms). The HNSW
@@ -34,7 +34,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
-NODE_TYPES = ("Law", "Crime", "Case", "Cluster")
+NODE_TYPES = ("Law", "Crime", "Guidance", "Case", "Cluster")
 JSON_SUFFIX = "__json"
 
 
@@ -150,10 +150,18 @@ class Neo4jGraph:
         self.database = database
         self.exact = exact
         self._node_cache: Dict[str, Dict] = {}
+        self._emb_cache: Dict[str, Optional[np.ndarray]] = {}
 
     def _run(self, query: str, **params) -> List[Any]:
         with self.driver.session(database=self.database) as s:
             return list(s.run(query, **params))
+
+    def embedding(self, node_id: str) -> Optional[np.ndarray]:
+        if node_id not in self._emb_cache:
+            rows = self._run("MATCH (n:Node {id: $id}) RETURN n.embedding AS emb", id=node_id)
+            raw = rows[0]["emb"] if rows else None
+            self._emb_cache[node_id] = np.asarray(raw, dtype=np.float32) if raw is not None else None
+        return self._emb_cache[node_id]
 
     def node(self, node_id: str) -> Dict:
         if node_id not in self._node_cache:
@@ -175,6 +183,17 @@ class Neo4jGraph:
     def predecessors(self, node_id: str, relation: str) -> List[str]:
         rows = self._run(f"MATCH (m)-[e:{relation}]->(:Node {{id: $id}}) RETURN m.id AS id ORDER BY e.in_seq", id=node_id)
         return list(dict.fromkeys(r["id"] for r in rows))
+
+    def edges_of(self, relations: Iterable[str]) -> List[Tuple[str, str, str]]:
+        rels = list(relations)
+        if not rels:
+            return []
+        rows = self._run(
+            "MATCH (u:Node)-[e]->(v:Node) WHERE type(e) IN $rels "
+            "RETURN u.id AS u, v.id AS v, type(e) AS rel",
+            rels=rels,
+        )
+        return [(r["u"], r["v"], r["rel"]) for r in rows]
 
     def search(
         self, query: np.ndarray, node_type: str, top_k: int = 5, among: Optional[Iterable[str]] = None

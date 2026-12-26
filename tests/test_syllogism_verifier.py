@@ -9,7 +9,7 @@ from vn_legal_graph.reasoning.verifier import (
 )
 
 
-def test_tier1_catches_autopsy_without_death_stt51():
+def test_tier1_catches_autopsy_without_death():
     shown = {"BLHS Điều 134": "Điều 134. Tội cố ý gây thương tích..."}
     ans = {
         "cau_tra_loi": "Bạn cần yêu cầu cơ quan công an lập biên bản khám nghiệm tử thi, thương tích để làm bằng chứng.",
@@ -19,7 +19,7 @@ def test_tier1_catches_autopsy_without_death_stt51():
     assert any("khám nghiệm tử thi" in x for x in issues)
 
 
-def test_tier1_catches_police_prosecution_stt5():
+def test_tier1_catches_police_prosecution():
     shown = {"BLTTHS Điều 147": "Điều 147. Thời hạn giải quyết tố giác..."}
     ans = {
         "cau_tra_loi": "Khi công an tỉnh tiếp nhận hồ sơ từ công an xã, họ sẽ tiến hành điều tra bổ sung hoặc ra quyết định truy tố.",
@@ -29,71 +29,101 @@ def test_tier1_catches_police_prosecution_stt5():
     assert any("Viện kiểm sát" in x for x in issues)
 
 
-def test_tier1_catches_non_155_withdraw_stt17_and_rape_k1_stt87():
-    # STT 17: Điều 173 trộm cắp is NOT under BLTTHS Điều 155
-    shown_17 = {"BLHS Điều 173": "Điều 173. Tội trộm cắp tài sản..."}
-    ans_17 = {
+def test_tier1_catches_non_155_withdraw_and_rape_k1():
+    # Điều 173 trộm cắp is NOT under BLTTHS Điều 155
+    shown_theft = {"BLHS Điều 173": "Điều 173. Tội trộm cắp tài sản..."}
+    ans_theft = {
         "cau_tra_loi": "Nếu chị gái làm đơn xin không khởi tố, cơ quan điều tra có thể quyết định không khởi tố vụ án.",
         "dieu_luat": [{"van_ban": "BLHS", "dieu": 173, "khoan": 1, "diem": "", "trich_dan": ""}],
     }
-    issues_17 = deterministic_legal_issues("Em trộm iphone của em gái, em gái không kiện cáo", ans_17, shown_17)
-    assert any("Điều 155 BLTTHS" in x and "Điều 173" in x for x in issues_17)
+    issues_theft = deterministic_legal_issues("Em trộm iphone của em gái, em gái không kiện cáo", ans_theft, shown_theft)
+    assert any("Điều 155 BLTTHS" in x and "Điều 173" in x for x in issues_theft)
 
-    # STT 87: Điều 141 k1 IS under BLTTHS Điều 155
-    shown_87 = {"BLHS Điều 141": "Điều 141. Tội hiếp dâm..."}
-    ans_87 = {
+    # Điều 141 k1 IS under BLTTHS Điều 155
+    shown_rape = {"BLHS Điều 141": "Điều 141. Tội hiếp dâm..."}
+    ans_rape = {
         "cau_tra_loi": "Hiếp dâm là tội công kích nên không thể đình chỉ bằng việc rút đơn.",
         "dieu_luat": [{"van_ban": "BLHS", "dieu": 141, "khoan": 1, "diem": "", "trich_dan": ""}],
     }
-    issues_87 = deterministic_legal_issues("Bị cáo buộc hiếp dâm, rút đơn được không", ans_87, shown_87)
-    assert any("khoản 1 Điều 141 CÓ thuộc diện" in x for x in issues_87)
+    issues_rape = deterministic_legal_issues("Bị cáo buộc hiếp dâm, rút đơn được không", ans_rape, shown_rape)
+    assert any("khoản 1 Điều 141 CÓ thuộc diện" in x for x in issues_rape)
 
 
 def test_tier1_catches_crime_confusion_and_math_and_clause5():
-    # STT 19: đánh bạc -> Điều 322
-    issues_19 = deterministic_legal_issues(
+    # Đánh bạc (Điều 321) confused with tổ chức đánh bạc (Điều 322)
+    issues_gambling = deterministic_legal_issues(
         "Cho e hỏi tội đánh bạc khoản 2 có được án treo không",
         {"cau_tra_loi": "Tội tổ chức đánh bạc Điều 322...", "dieu_luat": [{"van_ban": "BLHS", "dieu": 322, "khoan": 2, "diem": "", "trich_dan": ""}]},
         {"BLHS Điều 322": "Điều 322. Tội tổ chức đánh bạc..."},
     )
-    assert any("Điều 321" in x for x in issues_19)
+    assert any("Điều 321" in x for x in issues_gambling)
 
-    # STT 49: cướp giật defined as dùng vũ lực
-    issues_49 = deterministic_legal_issues(
-        "Chị gái cướp tiệm vàng không dùng vũ lực",
+    # Cướp giật (Điều 171) wrongly defined as dùng vũ lực
+    issues_snatch = deterministic_legal_issues(
+        "Giật dây chuyền rồi bỏ chạy không dùng vũ lực",
         {"cau_tra_loi": "Nếu hành vi đáp ứng cấu thành tội cướp giật (dùng vũ lực ngay tại chỗ)...", "dieu_luat": [{"van_ban": "BLHS", "dieu": 171, "khoan": 1, "diem": "", "trich_dan": ""}]},
         {"BLHS Điều 171": "Điều 171. Tội cướp giật tài sản..."},
     )
-    assert any("Điều 171" in x for x in issues_49)
+    assert any("Điều 171" in x for x in issues_snatch)
 
-    # STT 61: 5/15 months claimed chưa đủ 1/3
-    q61 = "tòa tuyên án 15 tháng tù mà chồng giam đc 5 tháng có được xét giảm không"
-    shown_61 = {"BLHS Điều 63": "Điều 63. Giảm mức hình phạt đã tuyên..."}
-    sym_61 = build_symbolic_brief(q61, shown_61)
-    issues_61 = deterministic_legal_issues(
-        q61,
+    # 5/15 months claimed chưa đủ 1/3
+    q_ratio = "tòa tuyên án 15 tháng tù mà chồng giam đc 5 tháng có được xét giảm không"
+    shown_ratio = {"BLHS Điều 63": "Điều 63. Giảm mức hình phạt đã tuyên..."}
+    sym_ratio = build_symbolic_brief(q_ratio, shown_ratio)
+    issues_ratio = deterministic_legal_issues(
+        q_ratio,
         {"cau_tra_loi": "Chồng bạn mới chấp hành 5/15 tháng chưa đủ 1/3 để xét giảm án.", "dieu_luat": [{"van_ban": "BLHS", "dieu": 63, "khoan": 1, "diem": "", "trich_dan": ""}]},
-        shown_61,
-        sym_61,
+        shown_ratio,
+        sym_ratio,
     )
-    assert any("Mâu thuẫn toán học Điều 63" in x for x in issues_61)
+    assert any("Mâu thuẫn toán học Điều 63" in x for x in issues_ratio)
 
-    # STT 81: Điều 251 khoản 5 accessory penalty cited as main prison bracket
-    shown_81 = {
+    # Điều 251 khoản 5 accessory penalty cited alone as main prison bracket
+    shown_drug = {
         "BLHS Điều 251": (
             "Điều 251. Tội mua bán trái phép chất ma túy\n"
             "4. Phạt tù 20 năm, tù chung thân.\n"
             "5. Người phạm tội còn có thể bị phạt tiền từ 5.000.000 đồng đến 500.000.000 đồng."
         )
     }
-    sym_81 = build_symbolic_brief("mua bán ma túy thể rắn khung nào", shown_81)
-    issues_81 = deterministic_legal_issues(
+    sym_drug = build_symbolic_brief("mua bán ma túy thể rắn khung nào", shown_drug)
+    issues_drug = deterministic_legal_issues(
         "mua bán ma túy thể rắn khung nào",
         {"cau_tra_loi": "Mức phạt chung thân hoặc tử hình theo khoản 5.", "dieu_luat": [{"van_ban": "BLHS", "dieu": 251, "khoan": 5, "diem": "", "trich_dan": ""}]},
-        shown_81,
-        sym_81,
+        shown_drug,
+        sym_drug,
     )
-    assert any("HÌNH PHẠT BỔ SUNG" in x for x in issues_81)
+    assert any("HÌNH PHẠT BỔ SUNG" in x for x in issues_drug)
+
+
+def test_tier1_allows_accessory_clause_when_main_clause_also_cited():
+    shown_drug = {
+        "BLHS Điều 251": (
+            "Điều 251. Tội mua bán trái phép chất ma túy\n"
+            "4. Phạt tù 20 năm, tù chung thân.\n"
+            "5. Người phạm tội còn có thể bị phạt tiền từ 5.000.000 đồng đến 500.000.000 đồng."
+        )
+    }
+    sym_drug = build_symbolic_brief("mua bán ma túy thể rắn khung nào", shown_drug)
+    ans = {
+        "cau_tra_loi": "Hành vi thuộc khung phạt tù 20 năm hoặc tù chung thân theo khoản 4 Điều 251, và còn có thể bị phạt tiền bổ sung theo khoản 5.",
+        "dieu_luat": [
+            {"van_ban": "BLHS", "dieu": 251, "khoan": 4, "diem": "", "trich_dan": ""},
+            {"van_ban": "BLHS", "dieu": 251, "khoan": 5, "diem": "", "trich_dan": ""},
+        ],
+    }
+    issues = deterministic_legal_issues("mua bán ma túy thể rắn khung nào", ans, shown_drug, sym_drug)
+    assert not any("HÌNH PHẠT BỔ SUNG" in x for x in issues)
+
+
+def test_tier1_catches_non155_false_victim_request_requirement():
+    shown = {"BLHS Điều 142": "Điều 142. Tội hiếp dâm người dưới 16 tuổi..."}
+    ans = {
+        "cau_tra_loi": "Tội hiếp dâm người dưới 16 tuổi chỉ được khởi tố khi có yêu cầu của bị hại theo Điều 155 BLTTHS.",
+        "dieu_luat": [{"van_ban": "BLHS", "dieu": 142, "khoan": 2, "diem": "b", "trich_dan": ""}],
+    }
+    issues = deterministic_legal_issues("Con tôi 14 tuổi bị xâm hại có thai", ans, shown)
+    assert any("KHÔNG phải tội chỉ khởi tố theo yêu cầu bị hại" in x for x in issues)
 
 
 def test_factored_cove_runs_independent_verification_without_draft_leak():

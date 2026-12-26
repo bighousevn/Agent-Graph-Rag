@@ -20,6 +20,8 @@ Kept from the original on purpose (for a faithful reproduction):
 from __future__ import annotations
 
 import collections
+import hashlib
+import re
 from typing import Callable, Dict, List, Optional, Tuple
 
 import networkx as nx
@@ -29,6 +31,7 @@ from ..prompts.vi import SUMMARIZE_CLUSTER_PROMPT
 from .graph_db import HierarGraph
 
 Embed = Callable[[str], np.ndarray]
+INTERPRETS = "INTERPRETS"
 
 
 def law_id(entry: int, suffix: str = "", bo_luat: str = "BLHS") -> str:
@@ -47,8 +50,104 @@ def case_id(record_id: str) -> str:
     return f"case:{record_id}"
 
 
+def guidance_id(source_id: str, text: str) -> str:
+    """Deterministic id for a static Guidance node."""
+    digest = hashlib.sha1(f"{source_id}\n{text}".encode("utf-8")).hexdigest()[:12]
+    return f"guidance:{digest}"
+
+
+def _parse_guidance_meta(source_id: str) -> Tuple[str, str]:
+    doc_name = source_id.split(",")[0].split("ngày")[0].strip() or source_id.strip()
+    low = source_id.lower()
+    doc_type = "cong_van_tandtc" if "công văn" in low else "nghi_quyet_hdtp"
+    return doc_name, doc_type
+
+
+def _resolve_law_node_id(g: HierarGraph, ref: str) -> Optional[str]:
+    s = str(ref or "").strip()
+    if not s:
+        return None
+    if s in g.graph:
+        return s
+    if ":" in s:
+        code, art = s.split(":", 1)
+        code = code.strip().upper()
+    else:
+        code, art = "BLHS", s
+    m = re.fullmatch(r"(\d+)([a-z]?)", art.strip().lower())
+    if not m:
+        return None
+    cand = law_id(int(m.group(1)), m.group(2), code)
+    return cand if cand in g.graph else None
+
+
+def attach_guidance_nodes(
+    g: HierarGraph,
+    embed: Embed,
+    guidance_links: Optional[List[Dict]] = None,
+) -> Dict[str, int]:
+    """Materialize all TANDTC guidance units as first-class static Guidance nodes
+    with pre-computed L2-normalized embeddings and explicit INTERPRETS edges to Law nodes."""
+    by_key: Dict[Tuple[str, str], List[str]] = collections.OrderedDict()
+
+    def _register(src_id: str, text: str, targets: List[str]) -> None:
+        key = (src_id.strip(), text.strip())
+        if not key[1]:
+            return
+        lst = by_key.setdefault(key, [])
+        for t in targets:
+            if t and t in g.graph and t not in lst:
+                lst.append(t)
+
+    # 1. Authoritative guidance_links.json entries (covers all 337 entries across 14 documents)
+    for rec in guidance_links or []:
+        src_id = str(rec.get("from") or rec.get("id") or "").strip()
+        text = str(rec.get("explain") or rec.get("text") or "").strip()
+        targets = []
+        for raw_ref in rec.get("laws") or []:
+            lid = _resolve_law_node_id(g, str(raw_ref))
+            if lid:
+                targets.append(lid)
+        _register(src_id, text, targets)
+
+    # 2. Any van_ban_huong_dan attached in Law.related_laws (unit tests / legacy builds)
+    for lid in g.nodes_of("Law"):
+        for r in g.node(lid).get("related_laws") or []:
+            if isinstance(r, dict) and r.get("loai") == "van_ban_huong_dan":
+                _register(str(r.get("id") or ""), str(r.get("text") or ""), [lid])
+
+    nodes_added = 0
+    edges_added = 0
+    for (src_id, text), targets in by_key.items():
+        gid = guidance_id(src_id, text)
+        doc_name, doc_type = _parse_guidance_meta(src_id)
+        if gid not in g.graph or g.embedding(gid) is None:
+            g.add_node(
+                gid,
+                "Guidance",
+                embedding=embed(text),
+                source_id=src_id,
+                description=text,
+                doc_name=doc_name,
+                doc_type=doc_type,
+            )
+            nodes_added += 1
+        existing_targets = set(g.neighbors(gid, INTERPRETS))
+        for lid in targets:
+            if lid not in existing_targets:
+                g.add_edge(gid, lid, INTERPRETS)
+                existing_targets.add(lid)
+                edges_added += 1
+
+    return {"guidance_nodes": nodes_added, "interprets_edges": edges_added}
+
+
 def build_base_graph(
-    law_to_crime: List[Dict], cases: List[Dict], embed: Embed
+    law_to_crime: List[Dict],
+    cases: List[Dict],
+    embed: Embed,
+    *,
+    attach_guidance: bool = True,
 ) -> Tuple[HierarGraph, Dict[str, list]]:
     """Steps 1-2. Returns the graph and a report of skipped cases and
     case->law links that had no Law node."""
@@ -106,6 +205,13 @@ def build_base_graph(
                 g.add_edge(nid, lid, "RELATES_TO_LAW")
             else:
                 report["thieu_law"].append((case["id"], article))
+    # Materialize static Guidance nodes + INTERPRETS edges whenever Law nodes carry guidance items
+    if attach_guidance and any(
+        isinstance(r, dict) and r.get("loai") == "van_ban_huong_dan"
+        for lid in g.nodes_of("Law")
+        for r in (g.node(lid).get("related_laws") or [])
+    ):
+        attach_guidance_nodes(g, embed)
     return g, report
 
 

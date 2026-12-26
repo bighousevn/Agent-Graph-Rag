@@ -32,6 +32,7 @@ from vn_legal_graph.embedding import CachedEmbedder, embedder_from_config
 from vn_legal_graph.graph.build import (
     add_knn_edges,
     attach_clusters,
+    attach_guidance_nodes,
     build_base_graph,
     cluster_inputs,
     detect_communities,
@@ -75,8 +76,9 @@ def main() -> None:
     model_key = args.embedding_model if args.embedding_backend != "bge-m3" else "bge-m3"
     embedder = CachedEmbedder(embedder_from_config(config), model_key)
 
-    print(f"[1/4] Node Law/Crime ({len(law_to_crime)} điều) và Case ({len(cases)} án) ...")
-    g, report = build_base_graph(law_to_crime, cases, embedder.encode_long_text)
+    print(f"[1/5] Node Law/Crime ({len(law_to_crime)} điều) và Case ({len(cases)} án) ...")
+    # Defer Guidance nodes until [5/5] so Louvain communities in [3/5] stay reproducible.
+    g, report = build_base_graph(law_to_crime, cases, embedder.encode_long_text, attach_guidance=False)
     for key, items in report.items():
         if items:
             print(f"    {key}: {len(items)} {items[:5]}")
@@ -106,6 +108,11 @@ def main() -> None:
     else:
         print("    Chưa có cluster_summaries.json: graph chưa có node Cluster.")
         print("    -> chạy scripts/summarize_clusters.py (cần LLM) rồi chạy lại lệnh này.")
+
+    guidance_path = os.path.join("data", "raw", "guidance", "guidance_links.json")
+    guidance_links = load(guidance_path) if os.path.exists(guidance_path) else None
+    g_rep = attach_guidance_nodes(g, embedder.encode_long_text, guidance_links=guidance_links)
+    print(f"[5/5] Static Guidance nodes: +{g_rep['guidance_nodes']} nodes, +{g_rep['interprets_edges']} INTERPRETS edges")
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
     g.save(args.output)

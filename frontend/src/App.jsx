@@ -48,7 +48,7 @@ const DEFAULT_STEPS = [
   { id: 'tim_dieu', label: 'Bước 2 · Tìm điều luật từ 4 hướng (Vòng 1)' },
   { id: 'tham_dinh', label: 'Bước 3 · Sàng lọc điều kiện từng điều' },
   { id: 'hop2', label: 'Bước 4 · Rà soát lỗ hổng & mở rộng trên đồ thị (Vòng 2)' },
-  { id: 'symbolic', label: 'Bước 5 · Kiểm tra số liệu & quy tắc cứng' },
+  { id: 'symbolic', label: 'Bước 5 · Suy luận ký hiệu theo luật phần chung & lộ trình chứng minh' },
   { id: 'tra_loi', label: 'Bước 6 · Suy luận theo chuẩn luật sư (IRAC) & viết câu trả lời' },
   { id: 'cove', label: 'Bước 7 · Hậu kiểm 2 tầng & kiểm chứng độc lập (CoVe)' },
 ]
@@ -69,6 +69,9 @@ function formatStepDetail(stepId, info) {
   }
   if (stepId === 'symbolic') {
     const facts = info.facts || []
+    if (typeof info.steps === 'number') {
+      return info.steps > 0 ? `Áp dụng ${info.steps} quy tắc từ ${facts.length} dữ kiện${(info.missing || []).length ? ` · cần hỏi thêm ${(info.missing || []).length} dữ kiện` : ''}` : 'Không có quy tắc phần chung nào áp dụng được'
+    }
     return facts.length > 0 ? facts.slice(0, 2).join(' · ') : 'Không phát hiện mốc số liệu/thời hạn đặc biệt'
   }
   if (stepId === 'tra_loi') return `Tổng hợp từ ${info.so_dieu || 0} điều luật đã chọn theo cấu trúc IRAC`
@@ -172,7 +175,7 @@ function FocusLawModal({ open, onClose, documents, selectedCodes, onApply }) {
             />
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            Để trống để AI tự động tra cứu trên toàn bộ kho 10 văn bản chuẩn (2.136 điều luật).
+            Để trống để AI tự động tra cứu trên toàn bộ kho 23 văn bản pháp lý (9 văn bản quy phạm · 2.136 điều luật &amp; 14 hướng dẫn TANDTC).
           </div>
           {filtered.map((doc) => {
             const checked = draft.includes(doc.code)
@@ -212,6 +215,42 @@ function FocusLawModal({ open, onClose, documents, selectedCodes, onApply }) {
   )
 }
 
+function ProofNode({ node, depth = 0 }) {
+  const isFact = node.loai === 'du_kien'
+  const color = isFact ? 'var(--muted, #667)' : node.trang_thai === 'đã chứng minh' ? 'var(--green)' : '#b7791f'
+  return (
+    <div style={{ marginLeft: depth ? 16 : 0, borderLeft: depth ? '2px solid #e2e8f0' : 'none', paddingLeft: depth ? 8 : 0, marginTop: 4 }}>
+      <div style={{ fontSize: 12.5 }}>
+        <span style={{ fontWeight: 700, color }}>[{node.id}]</span>{' '}
+        {isFact ? (
+          <span>{node.noi_dung}{node.trich ? <em style={{ color: '#667' }}> — “{node.trich}”</em> : null}</span>
+        ) : (
+          <span>
+            <strong>{node.quy_tac}</strong> ({node.can_cu}): {node.noi_dung}{' '}
+            <span style={{ color, fontSize: 11 }}>[{node.trang_thai}]</span>
+          </span>
+        )}
+      </div>
+      {(node.con || []).map((c, i) => <ProofNode key={i} node={c} depth={depth + 1} />)}
+    </div>
+  )
+}
+
+function ProofRoadmap({ proof }) {
+  const tree = proof.lo_trinh || {}
+  return (
+    <div className="irac-box">
+      <div style={{ fontWeight: 700, fontSize: 12, color: 'var(--green)' }}>LỘ TRÌNH CHỨNG MINH (BỘ MÁY SUY LUẬN KÝ HIỆU)</div>
+      {(tree.goc || []).map((n, i) => <ProofNode key={i} node={n} />)}
+      {(tree.can_hoi_them || []).length > 0 && (
+        <div style={{ fontSize: 12.5, marginTop: 6 }}>
+          <strong>Cần hỏi thêm:</strong> {tree.can_hoi_them.join('; ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('legalai_theme') || 'dark')
   const [tab, setTab] = useState('chat') // chat | laws | benchmark | about
@@ -228,7 +267,9 @@ export default function App() {
   const [activeThreadId, setActiveThreadId] = useState(null)
 
   const [input, setInput] = useState('')
-  const mode = 'full' // Luôn chạy cấu hình 7 bước mạnh & chuẩn nhất (IRAC + CoVe đầy đủ, song song 8 luồng)
+  // 'full_ky_hieu' bật bộ máy suy luận ký hiệu và hiện Lộ trình chứng minh; trên 106 câu dev nó làm kết quả kém
+  // đi (docs/NEURO_SYMBOLIC_2026-12-23.md mục 5), nên mặc định vẫn là 'full'.
+  const mode = 'full'
   const [selectedCodes, setSelectedCodes] = useState([])
   const [lawModalOpen, setLawModalOpen] = useState(false)
   const [showTour, setShowTour] = useState(false)
@@ -693,7 +734,7 @@ export default function App() {
                 <div className="progress-fill" style={{ width: gpu.ready ? '100%' : gpu.warming ? '55%' : '20%', background: gpu.ready ? 'var(--green)' : 'var(--amber)' }} />
               </div>
               <div className="gpu-sub">
-                {gpu.model} · {health ? `${health.nodes.law.toLocaleString('vi-VN')} điều luật` : '10 văn bản chuẩn'}
+                {gpu.model} · {health ? `${health.nodes.law.toLocaleString('vi-VN')} điều luật · 23 văn bản` : '23 văn bản pháp lý'}
               </div>
             </div>
           )}
@@ -701,7 +742,7 @@ export default function App() {
           <div className="footer-actions">
             {!sidebarCollapsed && (
               <button className="pill-blue-btn" onClick={() => setTab('laws')}>
-                <FileText size={14} /> 10 Văn bản chuẩn
+                <FileText size={14} /> 23 Văn bản pháp lý
               </button>
             )}
             <button
@@ -773,7 +814,7 @@ export default function App() {
                     Thắc mắc pháp lý? Hỏi <span>LegalAI</span> thôi.
                   </h1>
                   <p className="hero-sub">
-                    Trợ lý suy luận pháp lý 7 bước trên Đồ thị Tri thức — tra cứu trực tiếp trên 10 văn bản hình sự & dân sự chuẩn hóa, trích dẫn nguyên văn điều/khoản/điểm.
+                    Trợ lý suy luận pháp lý 7 bước trên Đồ thị Tri thức — tra cứu trực tiếp trên 23 văn bản pháp lý Việt Nam (9 văn bản quy phạm · 2.136 điều luật &amp; 14 Nghị quyết/Công văn TANDTC), trích dẫn nguyên văn điều/khoản/điểm.
                   </p>
                   {renderComposer(false)}
 
@@ -853,6 +894,8 @@ export default function App() {
                                 ))}
                               </div>
                             )}
+
+                            {m.result.proof?.lo_trinh?.goc?.length > 0 && <ProofRoadmap proof={m.result.proof} />}
 
                             {(m.result.citation_details?.length > 0 || m.result.citations?.length > 0) && (
                               <div className="citations-box">
@@ -1072,7 +1115,7 @@ export default function App() {
             <div className="page-container">
               <h2 style={{ marginTop: 0 }}>Tiến hóa chất lượng trên 106 câu hỏi thực tế</h2>
               <p style={{ color: 'var(--text-muted)', marginBottom: 20 }}>
-                Đánh giá xuyên suốt từ các mô hình cơ sở (8B, 9B, 35B) đến kiến trúc suy luận 7 bước LegalGraphRAG v4 sạch 100% (0 rule từ khóa, đủ 10 văn bản chuẩn).
+                Đánh giá xuyên suốt trên tập phát triển 106 câu từ các mô hình cơ sở (8B, 9B, 35B) đến kiến trúc suy luận 7 bước LegalGraphRAG v4 (0 rule Hop-2, 23 văn bản pháp lý / 2.136 điều luật).
               </p>
               <table className="data-table">
                 <thead>
@@ -1116,13 +1159,13 @@ export default function App() {
                 </p>
                 <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
                   <button className="primary-btn" onClick={() => setTab('chat')}>Trải nghiệm ngay →</button>
-                  <button className="ghost-btn" style={{ height: 36 }} onClick={() => setTab('laws')}>Xem 10 văn bản chuẩn</button>
+                  <button className="ghost-btn" style={{ height: 36 }} onClick={() => setTab('laws')}>Xem 23 văn bản pháp lý</button>
                 </div>
 
                 <div className="metrics-grid">
                   <div className="metric-card">
-                    <div className="metric-val">10</div>
-                    <div className="metric-lbl">Văn bản chuẩn hóa</div>
+                    <div className="metric-val">{(documents.length + guidanceDocs.length) || 23}</div>
+                    <div className="metric-lbl">Văn bản pháp lý (9 luật · 14 hướng dẫn)</div>
                   </div>
                   <div className="metric-card">
                     <div className="metric-val">{(health?.nodes?.law || 2136).toLocaleString('vi-VN')}</div>
@@ -1139,17 +1182,49 @@ export default function App() {
                 </div>
               </div>
 
-              <h3 style={{ marginBottom: 12 }}>Danh mục văn bản đã tích hợp trong hệ thống</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10 }}>
-                {[...documents, ...guidanceDocs].map((d) => (
+              <h3 style={{ marginBottom: 6 }}>
+                1. {documents.length || 9} Văn bản quy phạm pháp luật ({(health?.nodes?.law || 2136).toLocaleString('vi-VN')} điều luật)
+              </h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 0, marginBottom: 12 }}>
+                Phủ trọn 10 văn bản cốt lõi do luật sư đề xuất (7 văn bản quy phạm + 3 Nghị quyết trọng tâm) cùng 2 luật chuyên sâu thi hành hình sự.
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10, marginBottom: 24 }}>
+                {documents.map((d) => (
                   <div key={d.code} style={{ padding: 14, borderRadius: 12, background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <span className="badge blue">{d.loai}</span>
-                      <span className="badge green">{d.status}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <span className="badge blue">{d.loai}</span>
+                        {d.core10 === 'true' && <span className="badge orange">10 cốt lõi</span>}
+                      </div>
+                      <span className="badge green">{d.article_count ? `${d.article_count} điều` : d.status}</span>
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 4 }}>{d.name}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                       Số hiệu: {d.so_hieu} · {d.ngay_ban_hanh}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <h3 style={{ marginBottom: 6 }}>
+                2. {guidanceDocs.length || 14} Văn bản hướng dẫn TANDTC (8 Nghị quyết · 6 Công văn · {health?.nodes?.guidance || 337} nút tĩnh)
+              </h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: 13, marginTop: 0, marginBottom: 12 }}>
+                Mô hình hóa thành {health?.nodes?.guidance || 337} nút hướng dẫn bậc nhất (vector 768 chiều lưu tĩnh trong đồ thị &amp; Neo4j) nối tới 108 điều luật qua {health?.edges?.INTERPRETS || 480} cạnh INTERPRETS.
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10 }}>
+                {guidanceDocs.map((d) => (
+                  <div key={d.code} style={{ padding: 14, borderRadius: 12, background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <span className="badge blue">{d.loai}</span>
+                        {d.core10 === 'true' && <span className="badge orange">10 cốt lõi</span>}
+                      </div>
+                      <span className="badge green">{d.entry_count ? `${d.entry_count} mục` : d.status}</span>
+                    </div>
+                    <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 4 }}>{d.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Số hiệu: {d.so_hieu} · {d.ngay_ban_hanh}{d.target ? ` · ${d.target}` : ''}
                     </div>
                   </div>
                 ))}

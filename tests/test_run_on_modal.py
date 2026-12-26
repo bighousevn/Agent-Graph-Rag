@@ -54,3 +54,47 @@ def test_dry_run_calls_nothing_on_modal(tmp_path):
                           "--ids", "1,3", "--tag", "thu", "--dry-run", "--env-file", "/nonexistent"],
                          check=True, capture_output=True, text=True)
     assert "2 câu" in res.stdout and "Kế hoạch" in res.stdout and "modal app stop" in res.stdout
+
+
+def test_vllm_app_constants_and_server_env():
+    c = rom.modal_constants("modal_vllm_app.py")
+    assert c["PROVIDER"] == "vllm" and c["APP_NAME"] == "legal-qwen-vllm" and c["MAX_CONTAINERS"] == 1
+    assert c["GPU"] in rom.GPU_USD_PER_SECOND and len(c["MODEL_REVISION"]) == 40
+    env = rom.server_env(c, {"LLM_BASE_URL": "https://my-ws--legal-qwen-serve.modal.run"})
+    assert env["LLM_PROVIDER"] == "vllm" and env["LLM_MODEL"] == c["MODEL"]
+    assert env["LLM_BASE_URL"] == "https://my-ws--legal-qwen-vllm-serve.modal.run/v1"
+    assert '"VLLM_VERSION"' in env["LLM_SERVER_INFO"]
+    assert rom.server_env(c, {"LLM_BASE_URL_VLLM": "https://x.modal.run/v1/"})["LLM_BASE_URL"] == "https://x.modal.run/v1"
+    ollama = rom.server_env(rom.modal_constants("modal_app.py"), {"LLM_BASE_URL": "https://w--legal-qwen-serve.modal.run"})
+    assert ollama["LLM_PROVIDER"] == "ollama" and "LLM_BASE_URL" not in ollama  # keeps .modal_proxy.env's URL
+
+
+def test_ref_date_and_rewrites_are_passed_to_answer_batch():
+    class A:
+        input, id_col, text_col, tag, ids, limit = "q.csv", "id", "cau_hoi", "t", "", 0
+        ref_date, rewrites_from = "12/2026", "outputs/run1.json"
+    cmd = rom.batch_command(A)
+    assert cmd[cmd.index("--ref-date") + 1] == "12/2026"
+    assert cmd[cmd.index("--rewrites-from") + 1] == "outputs/run1.json"
+    assert "--no-graph" not in cmd
+    A.no_graph = True
+    assert "--no-graph" in rom.batch_command(A) and "--bm25" not in rom.batch_command(A)
+    A.no_graph, A.bm25 = False, True
+    assert "--bm25" in rom.batch_command(A) and "--no-graph" not in rom.batch_command(A)
+    assert "--route-vote" not in rom.batch_command(A) and "--sentencing-articles" not in rom.batch_command(A)
+    A.route_vote = A.sentencing_articles = A.article_notes = True
+    assert {"--route-vote", "--sentencing-articles", "--article-notes"} <= set(rom.batch_command(A))
+
+
+def test_probe_dry_run_calls_nothing_on_modal(tmp_path):
+    import json as _json
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for i, p in enumerate(["Đánh giá tình huống A", "luật sư tư vấn B"]):
+        (cache / f"{i}.json").write_text(_json.dumps({"prompt": p, "response": "x"}), encoding="utf-8")
+    res = subprocess.run([sys.executable, "scripts/run_on_modal.py", "--app-file", "modal_vllm_app.py",
+                          "--probe-cache", str(cache), "--tag", "probe", "--dry-run", "--env-file", "/nonexistent"],
+                         check=True, capture_output=True, text=True)
+    assert "2 prompt" in res.stdout and "modal deploy modal_vllm_app.py" in res.stdout
+    assert "modal app stop legal-qwen-vllm" in res.stdout

@@ -120,3 +120,96 @@ def test_excel_row_notes_collapsed_points():
     r = _result("5")
     r["tra_loi"]["gop_diem"] = ["Điều 134 khoản 1: gộp 3 điểm (a, b, c) thành cả khoản"]
     assert excel_row(r)[10] == "Tự động gộp: Điều 134 khoản 1: gộp 3 điểm (a, b, c) thành cả khoản"
+
+
+def test_ref_date_and_rewrites_from(tmp_path):
+    import importlib.util
+
+    import pytest
+
+    spec = importlib.util.spec_from_file_location("answer_batch", "scripts/answer_batch.py")
+    ab = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ab)
+    assert ab.ref_date_label("12/2026") == "tháng 12/2026" == ab.ref_date_label(" 12 / 2026 ")
+    for bad in ("2026-12", "13/2026", ""):
+        with pytest.raises(SystemExit):
+            ab.ref_date_label(bad)
+    run = tmp_path / "run1.json"
+    run.write_text(json.dumps([{"id": 1, "dien_dat_lai": "A"}, {"id": "2", "dien_dat_lai": ""}]), encoding="utf-8")
+    assert ab.load_rewrites(str(run)) == {"1": "A", "2": ""}
+
+    write_csv(str(tmp_path / "q.csv"), [{"id": str(i), "cau_hoi": f"câu {i}"} for i in (1, 2, 3)])
+    base = [sys.executable, "scripts/answer_batch.py", "--input", str(tmp_path / "q.csv"), "--dry-run",
+            "--reasoning-mode", "full", "--ref-date", "12/2026", "--rewrites-from", str(run)]
+    res = subprocess.run(base + ["--ids", "1,2"], check=True, capture_output=True, text=True)
+    assert "tháng 12/2026" in res.stdout and "lấy từ" in res.stdout
+    res = subprocess.run(base, capture_output=True, text=True)
+    assert res.returncode != 0 and "1 câu không có câu diễn đạt lại" in res.stderr
+
+
+def test_manifest_records_code_graph_prompts_and_ids(tmp_path):
+    import os
+
+    from vn_legal_graph.run_manifest import build_manifest, write_manifest
+
+    m = build_manifest(os.getcwd(), argv=["x"], qa_cfg={"ngay_hien_tai": "tháng 12/2026"},
+                       llm={"provider": "vllm", "model": "m", "temperature": 0.0},
+                       graph_path="outputs/hierargraph.pkl", ids=["b", "a"])
+    assert m["git"]["commit"] and isinstance(m["git"]["uncommitted_files"], int)
+    assert len(m["prompt_sources_sha256"]["vn_legal_graph/prompts/vi.py"]) == 64
+    assert m["questions"]["n"] == 2 and m["questions"]["ids"] == ["b", "a"]
+    assert "api_key" not in json.dumps(m)
+    write_manifest(str(tmp_path / "r.manifest.json"), m)
+    assert json.load(open(tmp_path / "r.manifest.json", encoding="utf-8"))["qa_cfg"]["ngay_hien_tai"] == "tháng 12/2026"
+
+
+def test_no_graph_baseline_answers_without_graph_or_retrieval(tmp_path, monkeypatch):
+    """--no-graph: one LLM answer per question from pipeline.answer_without_graph;
+    the graph and the embedder are never loaded."""
+    import importlib.util
+    from types import SimpleNamespace
+
+    import vn_legal_graph.config as config_mod
+    import vn_legal_graph.embedding as embedding_mod
+    import vn_legal_graph.graph.graph_db as graph_db_mod
+    import vn_legal_graph.llm as llm_mod
+
+    write_csv(str(tmp_path / "q.csv"), [{"id": "7", "cau_hoi": "Lấy trộm xe máy 20 triệu bị xử lý thế nào?"}])
+    res = subprocess.run([sys.executable, "scripts/answer_batch.py", "--input", str(tmp_path / "q.csv"),
+                          "--dry-run", "--no-graph"], check=True, capture_output=True, text=True)
+    assert "Baseline LLM không truy xuất (không đồ thị, không văn bản luật): BẬT" in res.stdout
+    assert "Tối đa 2 lời gọi LLM mỗi câu" in res.stdout
+
+    prompts = []
+
+    class FakeClient:
+        def __init__(self, config=None):
+            self.llm_config = SimpleNamespace(provider="fake", model="m", temperature=0.0, base_url="http://x")
+            self.config = SimpleNamespace(cache_dir="")
+
+        def generate(self, prompt, max_tokens=None):
+            prompts.append(prompt)
+            return ('{"cau_tra_loi": "Bị truy cứu về tội trộm cắp tài sản theo khoản 1 Điều 173 BLHS, phạt tù đến 3 năm.",'
+                    ' "toi_danh": ["Tội trộm cắp tài sản"], "dieu_luat": [{"luat": "BLHS", "dieu": "173", "khoan": "1"}]}')
+
+    def never(*a, **k):
+        raise AssertionError("graph or embedder loaded in a --no-graph run")
+
+    monkeypatch.setattr(config_mod.AppConfig, "from_env_file", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(llm_mod, "LLMClient", FakeClient)
+    monkeypatch.setattr(graph_db_mod.HierarGraph, "load", staticmethod(never))
+    monkeypatch.setattr(embedding_mod, "embedder_from_config", never)
+    spec = importlib.util.spec_from_file_location("answer_batch", "scripts/answer_batch.py")
+    ab = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ab)
+    (tmp_path / "outputs").mkdir()
+    q = str(tmp_path / "q.csv")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["answer_batch.py", "--input", q, "--no-graph", "--tag", "base"])
+    ab.main()
+    out = json.loads((tmp_path / "outputs" / "answers_m_base.json").read_text(encoding="utf-8"))
+    assert len(prompts) <= 2 and "Lấy trộm xe máy 20 triệu" in prompts[0]  # a short answer is asked once more
+    assert out[0]["id"] == "7" and out[0]["dieu_dung_de_tra_loi"] == [] and not out[0]["tra_loi_loi"]
+    assert out[0]["tra_loi"]["dieu_luat"][0]["dieu"] == "173"
+    manifest = json.loads((tmp_path / "outputs" / "answers_m_base.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["qa_cfg"]["no_graph"] is True

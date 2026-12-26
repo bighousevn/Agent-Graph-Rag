@@ -90,3 +90,34 @@ def test_find_cjk_and_answer_issues():
     assert any("lệch khoản/điểm" in x for x in issues)
     assert any("Điều 20" in x for x in issues)
     assert any("chữ Hán" in x and "恥辱" in x for x in issues)
+
+
+def test_code_normalizes_full_statute_names_with_year_and_amendment():
+    from vn_legal_graph.qa.scoring import norm_law
+
+    laws = {
+        "BLHS Điều 175": "Điều 175. Tội lạm dụng tín nhiệm chiếm đoạt tài sản",
+        "BLTTHS Điều 30": "Điều 30. Giải quyết vấn đề dân sự trong vụ án hình sự",
+        "Nghị định 282/2025/NĐ-CP Điều 18": "Điều 18. Xử phạt hành chính về tài sản",
+    }
+    rows = check_citations(
+        [
+            {"luat": "Bộ luật Hình sự năm 2015 (sửa đổi, bổ sung năm 2017)", "dieu": "175", "khoan": "1"},
+            {"luat": "Bộ luật Hình sự 2015, sửa đổi, bổ sung 2017", "dieu": "175", "khoan": "1"},
+            {"luat": "Bộ luật Tố tụng hình sự năm 2015", "dieu": "30"},
+            {"luat": "Nghị định số 282/2025/NĐ-CP (Chính phủ)", "dieu": "18"},
+            {"luat": "Bộ luật Hình sự năm 1999", "dieu": "175"},
+        ],
+        laws,
+    )
+    assert all(r["trong_tai_lieu"] for r in rows[:4])
+    assert rows[0]["cite"].startswith("BLHS Điều 175")
+    assert rows[1]["cite"].startswith("BLHS Điều 175")
+    assert rows[2]["cite"] == "BLTTHS Điều 30"
+    assert rows[3]["cite"] == "Nghị định 282/2025/NĐ-CP Điều 18"
+    # Repealed 1999 code must NOT silently map to current BLHS
+    assert rows[4]["trong_tai_lieu"] is False
+    # Parity with scoring.norm_law
+    assert norm_law("Bộ luật Hình sự năm 2015 (sửa đổi, bổ sung năm 2017)") == "BLHS"
+    assert norm_law("Nghị định số 282/2025/NĐ-CP (Chính phủ)") == "ND282"
+    assert norm_law("Bộ luật Hình sự năm 1999") != "BLHS"

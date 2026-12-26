@@ -56,18 +56,28 @@ def export_csv(g: HierarGraph, out_dir: str) -> Dict[str, int]:
                                  [[n, d["node_type"], label(d)] for n, d in nodes])
     for node_type in NODE_TYPES:
         of_type = [(n, d) for n, d in nodes if d["node_type"] == node_type]
+        if node_type == "Guidance" and not of_type:
+            continue
         keys = sorted({k for _, d in of_type for k in d} - SKIP)
         cols = [k for k in FIRST if k in keys or k == "id"] + [k for k in keys if k not in FIRST]
         rows = [[n if k == "id" else cell(d.get(k)) for k in cols] for n, d in of_type]
-        counts[f"{node_type.lower()}.csv"] = _write(os.path.join(out_dir, f"{node_type.lower()}.csv"), cols, rows)
+        fname = "guidance_nodes.csv" if node_type == "Guidance" else f"{node_type.lower()}.csv"
+        counts[fname] = _write(os.path.join(out_dir, fname), cols, rows)
     edges = list(g.graph.edges(data=True))
     extra = sorted({k for _, _, d in edges for k in d} - {"relation"})
     counts["edges.csv"] = _write(os.path.join(out_dir, "edges.csv"), ["source", "target", "relation"] + extra,
                                  [[s, t, d["relation"]] + [cell(d.get(k)) for k in extra] for s, t, d in edges])
-    guidance = [[n, label(d), item.get("id", ""), item.get("text", "")]
-                for n, d in nodes if d["node_type"] == "Law"
-                for item in (d.get("related_laws") or [])
-                if isinstance(item, dict) and item.get("loai") == "van_ban_huong_dan"]
+    guidance_rows = []
+    if g.nodes_of("Guidance"):
+        for gid in g.nodes_of("Guidance"):
+            gd = g.node(gid)
+            for lid in g.neighbors(gid, "INTERPRETS"):
+                guidance_rows.append([lid, label(g.node(lid)), gd.get("source_id", gid), gd.get("description", "")])
+    else:
+        guidance_rows = [[n, label(d), item.get("id", ""), item.get("text", "")]
+                         for n, d in nodes if d["node_type"] == "Law"
+                         for item in (d.get("related_laws") or [])
+                         if isinstance(item, dict) and item.get("loai") == "van_ban_huong_dan"]
     counts["guidance.csv"] = _write(os.path.join(out_dir, "guidance.csv"),
-                                    ["law_id", "law_label", "guidance_id", "guidance_text"], guidance)
+                                    ["law_id", "law_label", "guidance_id", "guidance_text"], guidance_rows)
     return counts

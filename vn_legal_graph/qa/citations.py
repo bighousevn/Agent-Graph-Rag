@@ -14,7 +14,7 @@ import re
 import unicodedata
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from .batch import ALIASES
+from .batch import normalize_statute_label
 
 KHOAN_RE = re.compile(r"^\s*(\d+)\.\s", re.M)
 DIEM_RE = re.compile(r"^\s*([a-zđ])\)\s", re.M)
@@ -82,8 +82,17 @@ def locate_quote(article_text: str, quote: str) -> Optional[Tuple[str, str]]:
 
 
 def _code(luat: str) -> str:
-    key = " ".join(str(luat or "").split()).lower()
-    return ALIASES.get(key, str(luat or "").strip())
+    return normalize_statute_label(luat)
+
+
+def label_key(label: str) -> str:
+    """Form under which two article labels are compared."""
+    return _norm(label)
+
+
+def citation_label(c: Dict) -> str:
+    """Article label of a citation, e.g. "BLHS Điều 134"."""
+    return f"{_code(c.get('luat'))} Điều {str(c.get('dieu') or '').strip()}"
 
 
 def check_citations(citations: Sequence, laws: Dict[str, str]) -> List[Dict]:
@@ -102,7 +111,7 @@ def check_citations(citations: Sequence, laws: Dict[str, str]) -> List[Dict]:
             continue
         khoan = str(c.get("khoan") or "").strip()
         diem = _norm(str(c.get("diem") or "").strip())
-        label = f"{_code(c.get('luat'))} Điều {str(c.get('dieu') or '').strip()}"
+        label = citation_label(c)
         cite = label + (f" khoản {khoan}" if khoan else "") + (f" điểm {diem}" if diem else "")
         text = by_label.get(_norm(label))
         quote = str(c.get("trich_dan") or "").strip()
@@ -121,7 +130,7 @@ def check_citations(citations: Sequence, laws: Dict[str, str]) -> List[Dict]:
 
 
 ARTICLE_RE = re.compile(r"\bĐiều\s+(\d+[a-z]?)\b")
-CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+")
 
 
 def find_cjk(text: str) -> List[str]:
@@ -175,7 +184,12 @@ def answer_issues(answer: Optional[Dict], laws: Dict[str, str]) -> List[str]:
         num = art.split()[-1].lower()
         if num not in shown_nums and f"điều {num}" not in shown_blob:
             issues.append(f"{art} nêu trong câu trả lời không có trong tài liệu được cung cấp.")
-    cjk = find_cjk(str(answer.get("cau_tra_loi") or ""))
+    cjk_parts = [str(answer.get("cau_tra_loi") or "")]
+    cjk_parts.extend(str(t) for t in (answer.get("toi_danh") or []))
+    for item in answer.get("dieu_luat") or []:
+        if isinstance(item, dict):
+            cjk_parts.extend(str(v or "") for v in item.values())
+    cjk = find_cjk(" ".join(cjk_parts))
     if cjk:
         issues.append(f"Câu trả lời có ký tự chữ Hán ({', '.join(cjk)}); phải viết hoàn toàn bằng tiếng Việt.")
     return issues
